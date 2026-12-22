@@ -90,7 +90,7 @@ function make() {
   const bob = pair("ed25519", "bob"), carol = pair("secp256k1", "carol");
   const people = { need: 2, of: [{ need: 1, of: [alice.pub, phone.pub] }, bob.pub, carol.pub] };
   const offline = [pair("ed25519", "offline 1"), pair("ed25519", "offline 2")];
-  const trust = { v: 1, org: "acme", seq: 1, grants: people, changes: { need: 2, of: offline.map((k) => k.pub) } };
+  const trust = { v: 1, org: "acme", seq: 1, prev: "", grants: people, changes: { need: 2, of: offline.map((k) => k.pub) } };
 
   const head = { v: 1, org: "acme", app: "strut-run" };
   const layer = { nonce: "000102030405060708090a0b0c0d0e0f", from: 1798000000, until: 1798600000, holder: people, proof: "sign", pass: 0,

@@ -8,9 +8,10 @@ on in layers, where each layer can only take away.
 - **Groups anywhere.** Wherever a key is named, any number of any group can be
   named instead (1 of 2, 2 of 3, 5 of 9): for the organization, for a team, for
   approving one payment.
-- **For any action.** A signature covers one exact action, in one place, for a
-  short time, once. What an action is belongs to the app: a payment, a login, a
-  release. For lower stakes, a token can simply be carried.
+- **For any action.** A signature covers one exact action, in one place. A
+  payment or a login is good for a short time, once; a workflow or a release
+  stands until its permission ends. What an action is belongs to the app. For
+  lower stakes, a token can simply be carried.
 - **Any kind of key.** Ed25519, P-256 (Secure Enclave, security keys) and
   secp256k1 to begin with. More can be added without changing the format.
 - **No rule language.** The app defines its own limits and does its own counting.
