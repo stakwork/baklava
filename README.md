@@ -17,12 +17,18 @@ on in layers, where each layer can only take away.
 - **No rule language.** The app defines its own limits and does its own counting.
   A limit nobody understands is refused, never skipped.
 
-**Status: draft.** The format can still change, nothing here is reviewed, and
-there is no code yet. Do not guard anything real with it.
+**Status: draft.** The format can still change, and nothing here is reviewed. Do
+not guard anything real with it.
 
-Read [SPEC.md](SPEC.md). [examples/payment.json](examples/payment.json) is a
-payment approved by two of three people, with real signatures by test keys;
-`node examples/payment.mjs` checks it.
+- [SPEC.md](SPEC.md) is the definition.
+- [samples/](samples/README.md) are what every implementation must agree on: good
+  ones, and for each rule that something sent can break, some that must be refused.
+  In JSON, for any language.
+- [rust/](rust) is the first implementation: a crate that makes and checks all of
+  it, with no network, clock or storage of its own. `cd rust && cargo test`
+- [examples/payment.json](examples/payment.json) is a payment approved by two of
+  three people, with real signatures by test keys; `node examples/payment.mjs`
+  checks it.
 
 It grows out of gatekey (`auth/` in stakwork/mothership), which it is meant to
 replace.
