@@ -40,7 +40,8 @@ It MUST also refuse:
   unless it says otherwise.
 
 Times are whole seconds since 1970, UTC. Binary is lowercase hex. A **name**
-matches `[a-z0-9][a-z0-9._-]{0,63}`.
+matches `[a-z0-9][a-z0-9._-]{0,63}`; `org`, `app`, `at`, `type` and `alg` are
+names.
 
 ## 3. Keys
 
@@ -48,11 +49,11 @@ matches `[a-z0-9][a-z0-9._-]{0,63}`.
 { "alg": "ed25519", "key": "<hex>" }
 ```
 
-| `alg` | `key` | Signature | Signs |
-| --- | --- | --- | --- |
-| `ed25519` | 32 bytes | 64 bytes, RFC 8032 | the bytes |
-| `p256` | 33 bytes, compressed | `r` then `s`, 32 bytes each | their SHA-256 |
-| `secp256k1` | 33 bytes, compressed | `r` then `s`, 32 bytes each | their SHA-256 |
+| `alg` | `key` | Signature | Signs | Private half, if carried (section 8) |
+| --- | --- | --- | --- | --- |
+| `ed25519` | 32 bytes | 64 bytes, RFC 8032 | the bytes | the 32-byte seed |
+| `p256` | 33 bytes, compressed | `r` then `s`, 32 bytes each | their SHA-256 | the scalar, 32 bytes, big-endian |
+| `secp256k1` | 33 bytes, compressed | `r` then `s`, 32 bytes each | their SHA-256 | the scalar, 32 bytes, big-endian |
 
 - The algorithm is the key's. A signature never names one, so nobody can ask for
   a key to be read as another kind.
@@ -61,7 +62,9 @@ matches `[a-z0-9][a-z0-9._-]{0,63}`.
 - For `ed25519`, `S` MUST be below the group order, and a verifier MUST refuse a
   key of small order and one that is not in its shortest form. Libraries differ
   here, so the samples (section 12) must cover it.
-- A verifier's app says which algorithms it takes. All others are refused.
+- A verifier's app says which algorithms it takes. A key of any other refuses
+  whatever names it (`unknown_alg`), the rest of its group too: a signer the
+  verifier cannot check in full is not counted in part.
 
 **The table is meant to grow**, and a new row does not change the version: nothing
 else here depends on which algorithms there are. A verifier that lacks one refuses
@@ -70,7 +73,7 @@ it, as it does any its app did not list. A row needs:
 - a name for the whole scheme, not only the curve: ECDSA and Schnorr over one
   curve are two rows;
 - a published description, the exact form of its keys and signatures, and their
-  lengths;
+  lengths; and of its private half, if a key of its kind may be carried;
 - one form only for each key, and for each signature unless ids and rules are
   shown not to mind, as here (section 5);
 - samples, good and refused, in every language.
@@ -120,7 +123,9 @@ without its `sigs`; a layer's says where it stands too (section 6). So a signatu
 kind is never good for another, nor for anything outside Baklava.
 
 The **id** of a signed thing is `hex(sha256(those bytes))`. Signatures are not in
-it: the same action signed by other members of the group keeps its id.
+it: the same action signed by other members of the group keeps its id. An action
+also has a field named `id` (section 7). Its signer chooses that one, and it is
+not this.
 
 ## 6. Grants
 
@@ -149,6 +154,7 @@ A layer's signed content is
 or `""` for the first, and `layer` is the layer without its `sigs`. `prev` is
 worked out, never sent.
 
+- A grant has 1 to 16 layers.
 - The **first** layer is signed by the organization, each later one by the
   `holder` of the layer before.
 - `until` is after `from`. Each layer MUST be good at the verifier's own time. No
@@ -157,9 +163,10 @@ worked out, never sent.
   than the one before. With 0, the holder can act but hand nothing on.
 - `proof` is how the holder shows it is them, not what for. There are two ways:
   `sign`, signing each action (section 7), or `carry`, showing the key itself
-  (section 8). After a `carry` layer, only `carry` may follow: whoever stole a
-  carried key could otherwise turn it into one that signs. A later version may
-  add ways; one a verifier does not know is refused.
+  (section 8). A `carry` layer's `holder` is a single key. After a `carry`
+  layer, only `carry` may follow: whoever stole a carried key could otherwise
+  turn it into one that signs. A later version may add ways; one a verifier does
+  not know is refused.
 - `terms` is the app's (section 9).
 
 `app` is signed into every layer, so a permission for one app is worthless in
@@ -190,19 +197,33 @@ of the last layer, whose `proof` MUST be `sign`. It travels with its grant:
 `{ "action": ..., "grant": ... }`.
 
 - `grant` ties it to that whole stack: a layer's id covers those under it.
-- `at` is the name of the one verifier it is for. A verifier knows its own name
-  and refuses any other.
+- `at` names who it is for. A verifier knows its own name, and MAY answer to a
+  group's as well, such as `fleet`; it refuses any other. Each verifier keeps
+  its own record (below), so an action for a group runs once on each of them.
 - `type` is a name the app chose, and says how to read `body`. One the app does
   not know MUST be refused.
 - `body` is the app's. If the real thing is large or not JSON (a file, an HTTP
   request), `body` holds its SHA-256 and enough for a person to read.
-- `until - from` is at most what the app allows. SHOULD: 10 minutes for one
-  person, and no more than a day while a group gathers signatures.
+- `until - from` is at most what the app allows for its `type`. For one used
+  once, SHOULD: 10 minutes for one person, and no more than a day while a group
+  gathers signatures.
 
-**Once.** Before it acts, a verifier MUST record `id`, in one step that fails if
+**Once, or standing.** The app says which, for each `type`.
+
+Used **once** (a payment, a login): before it acts, a verifier MUST record the
+action's `id` field, under its organization and app, in one step that fails if
 it is already there, in storage that survives a crash. It keeps it until `until`
 plus the clock allowance (section 10). An action cut short by a crash is not run
-again: what became of it is unknown, and the app says so.
+again: what became of it is unknown, and the app says so. It is the field that
+is recorded, not the hash of section 5: two people who each sign one proposal,
+under grants of their own, cause one run.
+
+**Standing** (a workflow that runs every minute, a release): nothing is
+recorded. It holds while its own times and its grant's do, and may be checked
+any number of times, by the server it is for and by anyone else who knows that
+name. It ends with its grant: to keep it, sign it again under a new one. When a
+newer one replaces an older, which one counts is the app's: a version in `body`,
+and the verifier remembers the highest it took.
 
 **Together.** For a group, whatever its size and `need`, each member signs the same content, and anyone may put
 the signatures in one list. The verifier acts when enough are there. Too few is
@@ -215,6 +236,8 @@ one. There can be as many steps as an app wants.
 **What a person signs.** Software that asks a person MUST make the content from
 what it showed them, and MUST refuse to sign what it cannot show whole: hidden
 characters, text direction marks, a value cut short, a field it does not know.
+That holds for anything a person signs here: a layer they pass on and a change
+of keys, as much as an action.
 
 ## 8. Tokens
 
@@ -223,12 +246,18 @@ a program that can only send a header. Whoever has a token can use it until it
 ends.
 
 ```
-"bklv1_" ++ base64url(JCS({ "grant": ..., "secret": "<32 bytes, hex>" }))
+"bklv1_" ++ base64url(JCS({ "grant": ..., "secret": "<hex>" }))
 ```
 
-The last layer's `proof` MUST be `carry` and its `holder` a single key, whose
-private half is `secret`. The prefix lets scanners find a leaked one. A token
-MUST only travel encrypted, and SHOULD end within a day.
+The last layer's `proof` MUST be `carry`, and `secret` is the private half of its
+`holder`'s key, in the form section 3 gives. The base64url has no padding. A
+verifier MUST write the text again from what it read and refuse it unless the
+two are identical, as for JSON (section 2): a token has one spelling. The prefix
+lets scanners find a leaked one. A token MUST only travel encrypted, and SHOULD
+end within a day.
+
+A carried key MUST be made for its one layer. A key that also signs elsewhere
+would be handed to every verifier the token meets.
 
 Its holder can add a layer (if `pass` allows) with a fresh key, and hand on the
 result: the secret inside is then the new key's, so the layer cannot be taken off.
@@ -248,32 +277,43 @@ verifier, for each app name, the terms it knows and how each is written.
 
 - A term the app does not know MUST be refused, never skipped. It could be a
   limit.
-- The verifier returns **every layer separately**, with its id and terms, and each
-  one's limits apply. For a list, something is allowed only if every layer that
-  has the list has it.
+- **Terms only limit.** The verifier returns **every layer separately**, with its
+  id and terms. The app MUST judge each layer by itself, and allow something
+  only if every layer does. So no term may be one that gives more when it is
+  there: a later layer would add it. What a missing term means (no limit, or
+  nothing allowed) is the app's, and the same in every layer. For a list,
+  something is allowed only if every layer that has the list has it.
+- **A layer's terms are its signer's words.** A name in them (who this is, whose
+  budget it counts against) is worth what that signer is. An app that needs one
+  it can rely on reads it from the first layer, which the organization signed.
 - **Counters are the app's.** A token cannot know what has been spent. The app
-  counts under each layer's id (or a term of its own), and checks every layer:
-  ten agents with 5 dollars each still share the 50 of the person above them. It
-  must reserve before it acts, or two calls at once both fit.
+  counts under each layer's id, which no holder can choose, and checks every
+  layer: ten agents with 5 dollars each still share the 50 of the person above
+  them. A count that must outlast one grant (a person's month, a server's day)
+  goes under a name from the first layer. It must reserve before it acts, or two
+  calls at once both fit.
 
-An app is specified by: its name, its terms, its action types and their bodies,
-how long an action may last, which algorithms it takes, and which endpoints take tokens.
+An app is specified by: its name; its terms; its action types, and for each its
+body, whether it is used once or stands, and how long it may last; which
+algorithms it takes; how large a revoked list may be (section 11); and which
+endpoints take tokens.
 
 ## 10. Verifying
 
 Given the bytes, the trust record (section 11), the revoked ids, the app, the
 verifier's name and the time. Any failure refuses the whole.
 
-1. Read it strictly (section 2). At most 16 layers.
+1. Read it strictly (section 2). 1 to 16 layers.
 2. `org` and `app` are the ones expected.
 3. For each layer in turn: its signatures satisfy the organization's `grants`
    signer (the first) or the `holder` before it; its times hold; its `pass` and
    `proof` follow from the one before; its id is not revoked; its terms are known.
 4. For an action: `proof` is `sign`, `grant` and `at` match, its `type` is known,
-   its times hold and are not too far apart, its signatures satisfy the last
-   `holder`. For a token: `proof` is `carry`, and `secret` is the private half of the last `holder`.
+   its times hold and are not too far apart for that type, its signatures
+   satisfy the last `holder`. For a token: `proof` is `carry`, and `secret` is
+   the private half of the last `holder`.
 5. The app checks its terms against the action.
-6. For an action: record `id`. Then act.
+6. For an action used once: record its `id` field. Then act.
 
 `from` may be up to 60 seconds ahead of the verifier's clock. `until` gets no
 allowance.
@@ -282,7 +322,7 @@ It returns the organization, every layer (id, holder, times, terms), the keys th
 signed the action, and its `type` and `body`. Or one of:
 
 `malformed`, `wrong_version`, `wrong_org`, `wrong_app`, `wrong_place`,
-`bad_signature`, `not_enough`, `not_yet`, `expired`, `lasts_too_long`,
+`unknown_alg`, `bad_signature`, `not_enough`, `not_yet`, `expired`, `lasts_too_long`,
 `not_allowed_to_pass`, `wrong_proof`, `revoked`, `list_too_old`, `unknown_term`,
 `unknown_type`, `already_used`.
 
@@ -292,16 +332,20 @@ Each verifier holds one trust record per organization, put there by hand the
 first time:
 
 ```json
-{ "v": 1, "org": "acme", "seq": 1, "grants": <signer>, "changes": <signer> }
+{ "v": 1, "org": "acme", "seq": 1, "prev": "", "grants": <signer>, "changes": <signer> }
 ```
 
+`prev` is the id of the record before, and `""` in the first.
 `grants` signs first layers and revocations. `changes` signs only the next record.
 They SHOULD differ: day-to-day keys at hand, and keys for changes kept offline and
 needing more people. If one key could change the record, whoever stole it could
 lock everyone else out.
 
-**Changing keys** (kind `root`): the next record, with `seq` one higher and
-`sigs`. Its signatures MUST satisfy the `changes` signer of the record before
+**Changing keys** (kind `root`): the next record, with `seq` one higher, `prev`
+the id of the record the verifier holds, and `sigs`. So a change follows that one
+record and no other: verifiers that share the name and the keys but began from
+another record, such as a test set beside the real one, refuse it. Its
+signatures MUST satisfy the `changes` signer of the record before
 **and** both signers of the new one, so a mistyped key cannot lock everyone out.
 Here alone, the list may hold signatures from all three. A verifier takes records
 one by one and MUST keep the last it took where it survives a restart. First
@@ -340,10 +384,13 @@ organization. A thief can use a stolen key to cancel, which costs only a new gra
 Signed by `grants`. `until` is the layer's own, after which its entry can go; `ids` is sorted by `id`.
 Each list holds all that are still in force, single ones too once the organization
 has seen them. `seq` only goes up, and a verifier keeps the highest it has seen and
-refuses a lower one.
+refuses a lower one. A list may be larger than section 2 allows; the app says
+how large.
 
 A layer revoked either way takes everything above it with it, for good. A verifier
-keeps both kinds together, each until its layer's own `until`.
+keeps both kinds together: an entry of a list until its `until`, a single one
+until the earliest `until` among its layer and those under it. A holder chooses
+how long its own layer lasts, but not those.
 
 Whoever delivers either can hold it back. An app where that matters sets the
 greatest age it accepts, and refuses everything (`list_too_old`) past it; the
@@ -355,7 +402,8 @@ the better protection.
 The samples, not this text, are what implementations share. Each language runs all
 of them. They will hold, for every kind: the exact signed bytes, ids and
 signatures of good ones; and for every rule here at least one that MUST be
-refused, with its code. A rule without a sample is not finished.
+refused, with its code. A rule without a sample is not finished. Each refused
+sample breaks one rule only, so the order a verifier checks in does not show.
 
 ## 13. What it does not protect against
 
@@ -369,6 +417,11 @@ refused, with its code. A rule without a sample is not finished.
   app should show the exact name of what will run beside any description.
 - **A verifier with a wrong clock.**
 - **Being seen.** Grants and actions are signed, not encrypted.
+- **Whoever carries it.** They can drop an action, or hold it until just before
+  it ends. They cannot change it.
+- **Who hears the answer.** An action says what to do, not who gets the result:
+  whoever delivers it does. Where the result is the point (a login, a secret
+  read back), `body` says where it goes, such as a key to encrypt it to.
 
 ## 14. From gatekey
 
@@ -401,3 +454,8 @@ Open:
 2. Passkeys: which of their fields must be checked?
 3. Which P-521 scheme comes first, and which hash-based one? Some of those keep
    state in the key, which a backup or a second device can break.
+4. Revoking a key instead of a layer: everything one stolen key holds or passed
+   on, in one statement. Today the organization revokes the first layers it
+   signed, and holders revoke what they passed on.
+5. How a grant, an action and a token are carried over HTTP: which header or
+   field. A token of 8 layers is near 7 KB, and many servers stop a header at 8.
