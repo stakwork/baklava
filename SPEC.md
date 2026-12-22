@@ -216,7 +216,10 @@ it is already there, in storage that survives a crash. It keeps it until `until`
 plus the clock allowance (section 10). An action cut short by a crash is not run
 again: what became of it is unknown, and the app says so. It is the field that
 is recorded, not the hash of section 5: two people who each sign one proposal,
-under grants of their own, cause one run.
+under grants of their own, cause one run. For that, the proposal has one `from`
+and one `until`, and each of them MUST sign exactly those. A verifier forgets an
+`id` when its action has ended, so the same `id` signed to end later could run a
+second time.
 
 **Standing** (a workflow that runs every minute, a release): nothing is
 recorded. It holds while its own times and its grant's do, and may be checked
@@ -257,7 +260,10 @@ lets scanners find a leaked one. A token MUST only travel encrypted, and SHOULD
 end within a day.
 
 A carried key MUST be made for its one layer. A key that also signs elsewhere
-would be handed to every verifier the token meets.
+would be handed to every verifier the token meets. A verifier MUST refuse
+(`wrong_proof`) a grant in which a carried key is also in another layer's
+`holder`, or in the trust record: whoever saw the token could take its last layer
+off again, or sign as the other.
 
 Its holder can add a layer (if `pass` allows) with a fresh key, and hand on the
 result: the secret inside is then the new key's, so the layer cannot be taken off.
