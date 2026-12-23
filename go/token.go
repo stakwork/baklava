@@ -19,6 +19,9 @@ type Token struct {
 
 // NewToken takes the last holder's key; that layer must be a carried one.
 func NewToken(grant *Grant, secret *SecretKey) (*Token, error) {
+	if err := grant.checkMade(); err != nil {
+		return nil, err
+	}
 	if err := grant.checkSignsNothing(secret.Public()); err != nil {
 		return nil, err
 	}

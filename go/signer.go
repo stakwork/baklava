@@ -32,16 +32,21 @@ func Group(need int, of ...*Signer) (*Signer, error) {
 }
 
 func readSigner(v any, algs []Alg) (*Signer, error) {
-	s, err := readNode(v, algs)
+	s, err := readNode(v, algs, new(int))
 	if err != nil {
 		return nil, err
 	}
 	return checkedSigner(s)
 }
 
-func readNode(v any, algs []Alg) (*Signer, error) {
+// readNode counts in keys those met so far. Reading one is what costs, so
+// whatever is over a limit is refused unread.
+func readNode(v any, algs []Alg, keys *int) (*Signer, error) {
 	m, _ := v.(map[string]any)
 	if _, group := m["need"]; !group {
+		if *keys++; *keys > MaxKeys {
+			return nil, refuse(Malformed, "a signer has at most 32 keys")
+		}
 		key, err := readPublicKey(v, algs)
 		if err != nil {
 			return nil, err
@@ -53,11 +58,14 @@ func readNode(v any, algs []Alg) (*Signer, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
+	if len(of) > MaxMembers {
+		return nil, refuse(Malformed, "a group has 1 to 16 members")
+	}
 	s := &Signer{need: need, of: make([]*Signer, len(of))}
 	// JSON nests at most 16 deep, so this ends. Two is checked after.
 	for i, member := range of {
 		var err error
-		if s.of[i], err = readNode(member, algs); err != nil {
+		if s.of[i], err = readNode(member, algs, keys); err != nil {
 			return nil, err
 		}
 	}
@@ -142,13 +150,16 @@ func (s *Signer) names(key *PublicKey) bool {
 }
 
 // Check says whether sigs are all good, all by keys in here, and enough. It
-// gives the keys that signed.
+// gives the keys that signed, and none with an error.
 func (s *Signer) Check(message Message, sigs []Sig) ([]*PublicKey, error) {
 	by, err := checkEach([]*Signer{s}, message, sigs)
 	if err != nil {
 		return nil, err
 	}
-	return by, s.checkEnough(sigs)
+	if err := s.checkEnough(sigs); err != nil {
+		return nil, err
+	}
+	return by, nil
 }
 
 // checkEnough says only whether they are enough. checkEach comes first.

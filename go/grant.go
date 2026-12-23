@@ -99,9 +99,12 @@ func (l Layer) checkFollows(before Layer) error {
 //
 // Its shape is right and each layer may follow the one before. Whether its
 // signatures are good is for a [Verifier] to say.
+//
+// The zero Grant has no layer: [Grant.CheckSignatures] and [NewToken] refuse
+// it, and asking for its last layer panics.
 type Grant struct {
 	org, app string
-	// Never empty.
+	// Never empty, but in the zero Grant.
 	steps []step
 }
 
@@ -300,6 +303,13 @@ func (g *Grant) IDs() []ID {
 	return out
 }
 
+func (g *Grant) checkMade() error {
+	if len(g.steps) == 0 {
+		return refuse(Malformed, "a grant that nobody made")
+	}
+	return nil
+}
+
 func (g *Grant) top() *step { return &g.steps[len(g.steps)-1] }
 
 // Last is the last layer: whoever holds it holds the grant.
@@ -320,6 +330,9 @@ func (g *Grant) Add(sig Sig) { g.top().sigs = withSig(g.top().sigs, sig) }
 // CheckSignatures says whether each layer is signed by the holder of the one
 // before, and the first by grants.
 func (g *Grant) CheckSignatures(grants *Signer) error {
+	if err := g.checkMade(); err != nil {
+		return err
+	}
 	signer := grants
 	for _, s := range g.steps {
 		if _, err := signer.Check(s.message, s.sigs); err != nil {

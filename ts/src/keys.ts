@@ -18,7 +18,7 @@ import type { Message } from "./signed.ts";
 import type { Sig } from "./signer.ts";
 
 /** Every row of the table of section 3 this package has. */
-export const ALGS = ["ed25519", "p256", "secp256k1"] as const;
+export const ALGS = Object.freeze(["ed25519", "p256", "secp256k1"] as const);
 /** A kind of key. */
 export type Alg = (typeof ALGS)[number];
 

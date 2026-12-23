@@ -42,7 +42,7 @@ export class Message {
 /**
  * How one kind of thing is read and written: `Action`, `Trust`, `Revoke` or
  * `RevokedList`, each of which is the name of a type too. A layer needs its
- * grant.
+ * grant. They are frozen: what is signed starts with `kind`.
  */
 export interface Content<T> {
   readonly kind: Kind;

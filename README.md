@@ -68,6 +68,13 @@ It has two dependencies, locked by `go.sum`. The rest is the standard library.
   not export. It is there to refuse the Ed25519 keys and signatures that the
   standard library takes and the samples refuse.
 
+**In Go, secp256k1 private keys leak through time.** How long it takes to load
+one, or to sign with it, depends on the key: the library has no constant-time way
+to do either. Checking a token that carries such a key loads it. Better keep these
+keys in hardware, and take in what they sign with `SigFromOutside`. Let tokens
+carry an Ed25519 or P-256 key, which the standard library handles in constant
+time. Checking signatures is not affected: nothing in that is secret.
+
 ## Using it from TypeScript
 
 `@stakwork/baklava` is for browsers and Node 22 and later. It is not published

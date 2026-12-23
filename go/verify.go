@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -240,7 +241,11 @@ type Checked[T, A any] struct {
 
 // Unrecorded is an action used once that passed every check but the last:
 // whether it was used before. It can be looked at, and it is not permission.
-type Unrecorded[T, A any] struct{ in *passed[T, A] }
+type Unrecorded[T, A any] struct {
+	in *passed[T, A]
+	// Behind a pointer, so that a copy has the same one.
+	recorded *atomic.Bool
+}
 
 // Stack gives every layer it stands on.
 func (u *Unrecorded[T, A]) Stack() *Stack[T] { return u.in.stack }
@@ -254,10 +259,16 @@ func (u *Unrecorded[T, A]) Ask() A { return u.in.ask }
 // Record records it, and only then hands out the permission. Do this soon after
 // the check, which was for the time given then; now is the time now.
 //
+// It can be called once. After that, whatever came of it, check the action
+// again.
+//
 // A refusal is already_used, or that it has ended since it was checked. Any
 // other error is the store's: it is not known then whether it was recorded, and
 // it is not permission either.
 func (u *Unrecorded[T, A]) Record(ctx context.Context, now time.Time, used Used) (*Allowed[T, A], error) {
+	if u.recorded.Swap(true) {
+		return nil, errors.New("the action could not be recorded: Record was called before")
+	}
 	action := u.in.action
 	// Past it, a record of an earlier use may be gone already.
 	if err := checkTimes("the action", action.From, action.Until, now.Unix()); err != nil {
@@ -314,7 +325,8 @@ const (
 // names this verifier answers to.
 //
 // It keeps nothing: the caller gives the time and what it knows to be revoked,
-// and makes a new one when the organization's keys change.
+// and makes a new one when the organization's keys change. A nil [Revoked] is
+// an error, never an empty one: it may be a list that could not be read.
 type Verifier[T, A any] struct {
 	app   App[T, A]
 	rules Rules
@@ -428,7 +440,7 @@ func (v *Verifier[T, A]) Action(b []byte, now time.Time, revoked *Revoked) (*Che
 	}
 	in := &passed[T, A]{stack, action, ask, signed.ID(), signedBy}
 	if lasts.once {
-		return &Checked[T, A]{Once: &Unrecorded[T, A]{in}}, nil
+		return &Checked[T, A]{Once: &Unrecorded[T, A]{in, new(atomic.Bool)}}, nil
 	}
 	return &Checked[T, A]{Standing: &Allowed[T, A]{in}}, nil
 }
@@ -466,6 +478,9 @@ func (v *Verifier[T, A]) Grant(b []byte, now time.Time, revoked *Revoked) (*Stac
 // Revoke takes { "grant", "revoke" }: one layer, taken back by someone who may.
 // It changes revoked only if it gives no error.
 func (v *Verifier[T, A]) Revoke(b []byte, revoked *Revoked) error {
+	if revoked == nil {
+		return errNoRevoked
+	}
 	if err := v.checkOrg(revoked.Org); err != nil {
 		return err
 	}
@@ -522,6 +537,9 @@ func (v *Verifier[T, A]) Revoke(b []byte, revoked *Revoked) error {
 // RevokedList takes the organization's own revoked list. It changes revoked
 // only if it gives no error.
 func (v *Verifier[T, A]) RevokedList(b []byte, now time.Time, revoked *Revoked) error {
+	if revoked == nil {
+		return errNoRevoked
+	}
 	if err := v.checkOrg(revoked.Org); err != nil {
 		return err
 	}
@@ -556,6 +574,9 @@ func (v *Verifier[T, A]) Change(b []byte) (*Trust, error) {
 	return v.trust.takeNext(next)
 }
 
+// errNoRevoked has no code: whoever sent the message did nothing wrong.
+var errNoRevoked = errors.New("the Revoked is nil: NewRevoked is for a verifier that has heard nothing yet")
+
 func (v *Verifier[T, A]) checkOrg(org string) error {
 	if org != v.trust.org {
 		return refuse(WrongOrg, "it is another organization's")
@@ -575,6 +596,9 @@ func (v *Verifier[T, A]) checkForUs(grant *Grant) error {
 
 // stack is steps 2 and 3 of section 10.
 func (v *Verifier[T, A]) stack(grant *Grant, at time.Time, revoked *Revoked) (*Stack[T], error) {
+	if revoked == nil {
+		return nil, errNoRevoked
+	}
 	now := at.Unix()
 	if most := v.rules.ListAge; most != nil && (revoked.Seq == 0 || now-revoked.From > *most) {
 		return nil, refuse(ListTooOld, "no word on what is revoked for too long")

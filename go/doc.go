@@ -19,4 +19,16 @@
 // is for the software that asks, not for this package.
 //
 // Go cannot promise to wipe memory, so secrets stay in it until it is reused.
+//
+// # secp256k1 private keys leak through time
+//
+// How long it takes to load a [Secp256k1] private key, or to sign with it,
+// depends on the key: the library underneath has no constant-time way to do
+// either. Loading includes every token that carries such a key, so also
+// [Verifier.Token]. Whoever can time that closely and often may learn the key.
+//
+// Better keep such a key in hardware, and take in what it signs with
+// [SigFromOutside]. Let tokens carry another kind. A verifier that needs no
+// secp256k1 leaves it out of the Algs of its [Rules]. [Ed25519] and [P256] do
+// not have this: the standard library handles those keys in constant time.
 package baklava

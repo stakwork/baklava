@@ -17,6 +17,7 @@ import {
   asTexts,
   asWhole,
   Carried,
+  CODES,
   Grant,
   isName,
   MAX_BYTES,
@@ -84,6 +85,12 @@ function signed<T>(what: Content<T>, content: T, ...by: SecretKey[]): Signed<T> 
   const s = Signed.make(what, content);
   for (const k of by) s.add(k.sign(s.message));
   return s;
+}
+
+function unrecorded(sent: Uint8Array, v = verifier()) {
+  const checked = v.action(sent, NOW, none());
+  assert.ok(checked.used === "once");
+  return checked.unrecorded;
 }
 
 const refusesAsync = (code: Code, what: Promise<unknown>) =>
@@ -240,6 +247,24 @@ test("what was made does not change with what it was made from", () => {
   assert.match(text(g.message.bytes), /^baklava\/v1\/layer\n/);
 });
 
+// Reading a key is what costs, so whatever is over a limit is refused unread.
+test("a signer too large is refused before its keys are read", () => {
+  const ones = (from: number, to: number): unknown[] =>
+    Array.from({ length: to - from }, (_, i) => key(`member ${from + i}`).publicKey.toValue());
+  const unknown = { alg: "p521", key: "00" };
+  const group = (...of: unknown[]) => ({ need: 1, of });
+  const read = (holder: unknown) => {
+    const { holder: _, ...rest } = layer(1, Signer.single(key("a").publicKey), 0);
+    return Grant.read({ v: 1, org: "acme", app: "demo", layers: [{ ...rest, holder, sigs: [] }] });
+  };
+  const all = [group(...ones(0, 16)), group(...ones(16, 32))];
+  read(group(...all));
+  refuses("unknown_alg", () => read(group(...ones(0, 15), unknown)));
+  // The first of 17 members, and the 33rd key.
+  refuses("malformed", () => read(group(unknown, ...ones(0, 16))));
+  refuses("malformed", () => read(group(...all, unknown)));
+});
+
 // Section 8: a carried key is made for its one layer.
 test("a carried key is not one the grant names already", () => {
   const g = first(layer(1, holder(key("a")), 3));
@@ -306,9 +331,7 @@ test("a record that fails allows nothing", async () => {
   const g = first(layer(1, holder(key("a")), 0));
   const action = newAction(g, "pay");
   const sent = g.withAction(signed(Action, action, key("a")));
-  const checked = verifier().action(sent, NOW, none());
-  assert.ok(checked.used === "once");
-  const once = checked.unrecorded;
+  const record = (now: number, used: Used) => unrecorded(sent).record(now, used);
   const full = new Error("the disk is full");
   let asked: Use | undefined;
   const store = (record: (use: Use) => unknown) => ({ record }) as Used;
@@ -316,31 +339,50 @@ test("a record that fails allows nothing", async () => {
     asked = use;
     return Promise.reject(full);
   });
-  await assert.rejects(once.record(NOW, fails), full);
+  await assert.rejects(record(NOW, fails), full);
   // `until`, and the 60 seconds a clock may be off.
   assert.deepEqual(asked, { org: "acme", app: "demo", id: action.id, keepUntil: NOW + 660 });
   for (const answer of [undefined, true, "New", 1, Promise.resolve(null)]) {
-    await assert.rejects(
-      once.record(
-        NOW,
-        store(() => answer),
-      ),
-      TypeError,
-    );
+    const says = store(() => answer);
+    await assert.rejects(record(NOW, says), TypeError);
   }
   // By then the store may have forgotten that it was used.
-  await refusesAsync("expired", once.record(action.until, new Book()));
-  await assert.rejects(once.record(NaN, new Book()), TypeError);
-  await once.record(action.until - 1, new Book());
+  await refusesAsync("expired", record(action.until, new Book()));
+  await assert.rejects(record(NaN, new Book()), TypeError);
+  await record(action.until - 1, new Book());
 
   // The layer ends before the action does.
   const long = signed(Action, { ...action, until: NOW + 6_000 }, key("a"));
   const short = first(layer(1, holder(key("a")), 0, { until: NOW + 600 }));
   const ends = Signed.make(Action, { ...long.content, grant: short.id });
-  const soon = verifier().action(short.withAction(ends.add(key("a").sign(ends.message))), NOW, none());
-  assert.ok(soon.used === "once");
-  await refusesAsync("expired", soon.unrecorded.record(NOW + 600, new Book()));
-  await soon.unrecorded.record(NOW + 599, new Book());
+  const soon = short.withAction(ends.add(key("a").sign(ends.message)));
+  await refusesAsync("expired", unrecorded(soon).record(NOW + 600, new Book()));
+  await unrecorded(soon).record(NOW + 599, new Book());
+});
+
+// In Rust, `record` takes the value away. Else two books would allow it twice.
+test("what was checked once is recorded once", async () => {
+  const g = first(layer(1, holder(key("a")), 0));
+  const sent = g.withAction(signed(Action, newAction(g, "pay"), key("a")));
+  const once = unrecorded(sent);
+  const [one, two] = [once.record(NOW, new Book()), once.record(NOW, new Book())];
+  await Promise.all([one, assert.rejects(two, TypeError)]);
+  await assert.rejects(once.record(NOW, new Book()), TypeError);
+  assert.equal(once.ask, 5, "it can still be looked at");
+  // Nor again after a failure: check it again.
+  const failed = unrecorded(sent);
+  await refusesAsync("expired", failed.record(NOW + 600, new Book()));
+  await assert.rejects(failed.record(NOW, new Book()), TypeError);
+});
+
+test("the last time there is is kept as it is", async () => {
+  const until = Number.MAX_SAFE_INTEGER;
+  const g = first(layer(1, holder(key("a")), 0));
+  const sent = g.withAction(signed(Action, { ...newAction(g, "pay"), until }, key("a")));
+  const v = new Verifier(new Demo({ types: { pay: { once: until } } }), trust, ["node-1"]);
+  const book = new Book();
+  await unrecorded(sent, v).record(NOW, book);
+  assert.equal(book.last?.keepUntil, until);
 });
 
 test("only a verifier makes what allows", () => {
@@ -350,6 +392,32 @@ test("only a verifier makes what allows", () => {
     assert.throws(() => new made(Symbol("baklava"), {}, []), TypeError);
     assert.throws(() => new made(), TypeError);
   }
+});
+
+test("enough is only said of signatures that are good", () => {
+  const [a, b] = [key("a"), key("b")];
+  const group = Signer.group(2, [holder(a), holder(b)]);
+  const sigs = [a, b].map((k) => ({ by: k.publicKey.hex, sig: "00" }));
+  const { message } = Signed.make(Revoke, { org: "acme", id: hex(0, 32) });
+  refuses("bad_signature", () => group.check(message, sigs));
+  assert.deepEqual(Object.getOwnPropertyNames(Signer.prototype), [
+    "constructor",
+    "toValue",
+    "keys",
+    "names",
+    "check",
+  ]);
+});
+
+test("what this package goes by cannot be changed", () => {
+  for (const what of [Action, Revoke, RevokedList, Trust]) {
+    const { kind } = what;
+    assert.throws(() => ((what as { kind: string }).kind = "layer"), TypeError);
+    assert.throws(() => ((what as { values: unknown }).values = () => ({})), TypeError);
+    assert.throws(() => (what.names as string[]).push("more"), TypeError);
+    assert.equal(what.kind, kind);
+  }
+  for (const list of [ALGS, CODES]) assert.throws(() => (list as unknown as string[]).pop(), TypeError);
 });
 
 // Else another's revoked layers would pass as good.
@@ -505,6 +573,20 @@ test("an app that is async, or says nothing, is stopped", async () => {
   assert.throws(() => new Verifier(new Demo(), trust, "node" as unknown as string[]), Refusal);
   for (const raw of ["a".repeat(32), Array.from({ length: 32 }, () => 1), new ArrayBuffer(32)]) {
     assert.throws(() => new SecretKey("ed25519", raw as unknown as Uint8Array), TypeError);
+  }
+});
+
+// A header that is not there, or there twice.
+test("what does not arrive is malformed", () => {
+  const v = verifier();
+  for (const none of [undefined, null, 5, {}, ["a"], ["bklv1_e30"], new Date(0)] as unknown[]) {
+    const [bytes, revoked] = [none as Uint8Array, new Revoked("acme")];
+    refuses("malformed", () => v.token(none as string, 5, NOW, revoked), String(none));
+    refuses("malformed", () => v.action(bytes, NOW, revoked), String(none));
+    refuses("malformed", () => v.grant(bytes, NOW, revoked), String(none));
+    refuses("malformed", () => v.revoke(bytes, revoked), String(none));
+    refuses("malformed", () => v.revokedList(bytes, NOW, revoked), String(none));
+    refuses("malformed", () => v.change(bytes), String(none));
   }
 });
 

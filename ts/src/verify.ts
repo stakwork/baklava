@@ -270,6 +270,7 @@ export type Checked<T, A> =
  */
 export class Unrecorded<T, A> {
   readonly #passed: Passed<T, A>;
+  #recorded = false;
 
   constructor(from: typeof HERE, passed: Passed<T, A>) {
     onlyHere(from);
@@ -291,11 +292,17 @@ export class Unrecorded<T, A> {
    * Records it, and only then hands out the permission. Do this soon after the
    * check, which was for the time given then; `now` is the time now.
    *
+   * It can be called once. After that, whatever came of it, check the action
+   * again.
+   *
    * A {@link Refusal} is `already_used`, or that it has ended since it was
    * checked. Any other error is the store's: it is not known then whether it was
    * recorded, and it is not permission either.
    */
   async record(now: number, used: Used): Promise<Allowed<T, A>> {
+    // Set before anything is waited for, so that of two calls at once one goes on.
+    if (this.#recorded) throw new TypeError("record was called before: check the action again");
+    this.#recorded = true;
     const { stack, action } = this.#passed;
     // Past it, a record of an earlier use may be gone already.
     checkClock(now);
@@ -305,7 +312,8 @@ export class Unrecorded<T, A> {
       org: stack.org,
       app: stack.app,
       id: action.id,
-      keepUntil: action.until + AHEAD,
+      // Past the largest whole number there is, a sum is not exact.
+      keepUntil: Math.min(action.until + AHEAD, Number.MAX_SAFE_INTEGER),
     });
     if (recorded === "new") return new Allowed(HERE, this.#passed);
     if (recorded === "known") throw new Refusal("already_used", "this action was used before");

@@ -7,7 +7,7 @@ import { ALGS } from "./keys.ts";
 import type { Alg } from "./keys.ts";
 import { contentValue, Message, readContent, Signed } from "./signed.ts";
 import type { Content } from "./signed.ts";
-import { checkEach, Signer } from "./signer.ts";
+import { checkEach, checkEnough, Signer } from "./signer.ts";
 
 interface Parts {
   readonly org: string;
@@ -46,7 +46,7 @@ export class Trust {
   }
 
   static readonly kind = "root";
-  static readonly names = ["org", "seq", "prev", "grants", "changes"] as const;
+  static readonly names = Object.freeze(["org", "seq", "prev", "grants", "changes"] as const);
 
   static readContent(f: Fields, algs: readonly Alg[]): Trust {
     const seq = readSeq(f);
@@ -96,8 +96,12 @@ export class Trust {
     }
     const three = [this.changes, next.grants, next.changes];
     checkEach(three, message, sigs);
-    for (const signer of three) signer.checkEnough(sigs);
+    for (const signer of three) checkEnough(signer, sigs);
     return next;
+  }
+
+  static {
+    Object.freeze(this);
   }
 }
 
@@ -113,12 +117,12 @@ export interface Revoke {
   readonly id: string;
 }
 
-export const Revoke: Content<Revoke> = {
+export const Revoke = Object.freeze<Content<Revoke>>({
   kind: "revoke",
-  names: ["org", "id"],
+  names: Object.freeze(["org", "id"]),
   readContent: (f) => Object.freeze({ org: f.name("org"), id: f.hex("id", 32) }),
   values: ({ org, id }) => ({ org, id }),
-};
+});
 
 /** One revoked layer: its id, and its `until`. */
 export interface RevokedLayer {
@@ -136,9 +140,9 @@ export interface RevokedList {
   readonly ids: readonly RevokedLayer[];
 }
 
-export const RevokedList: Content<RevokedList> = {
+export const RevokedList = Object.freeze<Content<RevokedList>>({
   kind: "revoked",
-  names: ["org", "seq", "from", "ids"],
+  names: Object.freeze(["org", "seq", "from", "ids"]),
   readContent: (f) =>
     Object.freeze({
       org: f.name("org"),
@@ -147,7 +151,7 @@ export const RevokedList: Content<RevokedList> = {
       ids: readIds(f),
     }),
   values: ({ org, seq, from, ids }) => ({ org, seq, from, ids: ids.map(({ id, until }) => ({ id, until })) }),
-};
+});
 
 function readIds(f: Fields): readonly RevokedLayer[] {
   let last = "";
