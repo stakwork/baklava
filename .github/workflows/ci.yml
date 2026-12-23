@@ -27,3 +27,44 @@ jobs:
         working-directory: rust
       - run: node examples/payment.mjs
       - run: node examples/samples.mjs
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # What go.mod names.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go mod tidy -diff
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test ./...
+
+  typescript:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The oldest it runs in.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run format
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test

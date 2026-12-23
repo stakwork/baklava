@@ -28,9 +28,75 @@ not guard anything real with it.
   In JSON, for any language.
 - [rust/](rust) is the first implementation: a crate that makes and checks all of
   it, with no network, clock or storage of its own. `cd rust && cargo test`
+- [go/](go) and [ts/](ts) are the same in Go and TypeScript. Each passes every
+  sample, and makes every good one again byte for byte.
 - [examples/payment.json](examples/payment.json) is a payment approved by two of
   three people, with real signatures by test keys; `node examples/payment.mjs`
   checks it.
+
+## Using it from Go
+
+`import baklava "github.com/stakwork/baklava/go"`. Your app is a type with four
+methods (`Rules`, `Terms`, `Ask`, `Judge`); a verifier does the rest.
+
+```go
+v, err := baklava.NewVerifier(app, trust, "node-1")
+
+checked, err := v.Action(body, time.Now(), revoked)
+if err != nil {
+	return err // baklava.CodeOf(err) is the code of section 10
+}
+allowed := checked.Standing
+if checked.Once != nil {
+	// Used once: recorded first, and only then allowed.
+	allowed, err = checked.Once.Record(ctx, time.Now(), used)
+	if err != nil {
+		return err
+	}
+}
+pay(allowed)
+```
+
+To test it: `cd go && go test ./...`
+
+It has two dependencies, locked by `go.sum`. The rest is the standard library.
+
+- `github.com/decred/dcrd/dcrec/secp256k1/v4`: the standard library has no
+  secp256k1.
+- `filippo.io/edwards25519`: the standard library's own curve code, which it does
+  not export. It is there to refuse the Ed25519 keys and signatures that the
+  standard library takes and the samples refuse.
+
+## Using it from TypeScript
+
+`@stakwork/baklava` is for browsers and Node 22 and later. It is not published
+yet: `cd ts && npm ci && npm run build`.
+
+```ts
+import { Verifier } from "@stakwork/baklava";
+
+const now = () => Math.floor(Date.now() / 1000);
+const v = new Verifier(app, trust, ["node-1"]);
+
+// Throws a Refusal, with the code of section 10, or an AppSaysNo.
+const checked = v.action(body, now(), revoked);
+const allowed =
+  checked.used === "standing"
+    ? checked.allowed
+    : // Used once: recorded first, and only then allowed.
+      await checked.unrecorded.record(now(), used);
+pay(allowed);
+```
+
+To test it: `cd ts && npm ci && npm test`
+
+It has two dependencies, locked by `package-lock.json`.
+
+- `@noble/curves`: Node and browsers have no secp256k1 in WebCrypto, and no check
+  there that is not async.
+- `@noble/hashes`: what `@noble/curves` hashes with, used for the ids too.
+
+## Where it comes from
 
 It grows out of gatekey (`auth/` in stakwork/mothership), which it is meant to
 replace.
