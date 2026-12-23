@@ -1,3 +1,5 @@
+![Baklava](examples/baklava.png)
+
 # Baklava
 
 Signed permissions for systems that must not be fooled: who may do what, passed
