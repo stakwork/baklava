@@ -30,7 +30,8 @@ const (
 	Ed25519 Alg = "ed25519"
 	// P256 is ECDSA over the SHA-256, as r then s, with the lower s.
 	P256 Alg = "p256"
-	// Secp256k1 is the same on the other curve.
+	// Secp256k1 is the same on the other curve. Its private keys leak through
+	// time here: see the top of the package.
 	Secp256k1 Alg = "secp256k1"
 )
 

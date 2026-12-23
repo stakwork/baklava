@@ -15,6 +15,8 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/quick"
 	"time"
@@ -260,6 +262,33 @@ func TestNothingIsMadeThatAVerifierWouldRefuseToRead(t *testing.T) {
 	wantCode(t, err, baklava.Malformed)
 }
 
+// Reading a key is what costs, so whatever is over a limit is refused unread.
+func TestASignerTooLargeIsRefusedBeforeItsKeysAreRead(t *testing.T) {
+	ones := func(from, to int) (out []any) {
+		for i := from; i < to; i++ {
+			k := key(t, fmt.Sprintf("member %d", i)).Public()
+			out = append(out, map[string]any{"alg": string(k.Alg()), "key": k.Hex()})
+		}
+		return out
+	}
+	unknown := map[string]any{"alg": "p521", "key": "00"}
+	group := func(of ...any) any { return map[string]any{"need": 1, "of": of} }
+	read := func(holder any) error {
+		_, err := baklava.ReadGrant(map[string]any{"v": 1, "org": "acme", "app": "demo", "layers": []any{map[string]any{
+			"nonce": baklava.Nonce{1}.String(), "from": 1, "until": 2, "holder": holder, "proof": "sign",
+			"pass": 0, "terms": map[string]any{}, "sigs": []any{},
+		}}}, baklava.Algs())
+		return err
+	}
+	if err := read(group(group(ones(0, 16)...), group(ones(16, 32)...))); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, read(group(append(ones(0, 15), unknown)...)), baklava.UnknownAlg)
+	// The first of 17 members, and the 33rd key.
+	wantCode(t, read(group(append([]any{unknown}, ones(0, 16)...)...)), baklava.Malformed)
+	wantCode(t, read(group(group(ones(0, 16)...), group(ones(16, 32)...), unknown)), baklava.Malformed)
+}
+
 // Section 8: a carried key is made for its one layer.
 func TestACarriedKeyIsNotOneTheGrantNamesAlready(t *testing.T) {
 	g := first(t, plainLayer(1, holder(key(t, "a")), 3))
@@ -328,6 +357,12 @@ func TestAnActionUsedOnceIsRecordedBeforeItIsAllowed(t *testing.T) {
 	wantCode(t, pay(b, c), baklava.AlreadyUsed)
 }
 
+// unrecorded is an action that is used once, checked anew.
+func unrecorded(t testing.TB, sent []byte) *baklava.Unrecorded[demoTerms, int64] {
+	t.Helper()
+	return must(newVerifier(t).Action(sent, at(now), baklava.NewRevoked("acme")))(t).Once
+}
+
 type store func(baklava.Use) (baklava.Recorded, error)
 
 func (s store) Record(_ context.Context, u baklava.Use) (baklava.Recorded, error) { return s(u) }
@@ -336,14 +371,13 @@ func TestARecordThatFailsAllowsNothing(t *testing.T) {
 	g := first(t, plainLayer(1, holder(key(t, "a")), 0))
 	action := newAction(g, "pay")
 	sent := must(g.WithAction(signed(t, action, key(t, "a"))))(t)
-	once := must(newVerifier(t).Action(sent, at(now), baklava.NewRevoked("acme")))(t).Once
 	full := errors.New("the disk is full")
 	var asked baklava.Use
 	for _, s := range []store{
 		func(u baklava.Use) (baklava.Recorded, error) { asked = u; return baklava.New, full },
 		func(baklava.Use) (baklava.Recorded, error) { return 0, nil },
 	} {
-		allowed, err := once.Record(context.Background(), at(now), s)
+		allowed, err := unrecorded(t, sent).Record(context.Background(), at(now), s)
 		if allowed != nil || err == nil || baklava.CodeOf(err) != "" {
 			t.Errorf("got %v, %v", allowed, err)
 		}
@@ -353,9 +387,9 @@ func TestARecordThatFailsAllowsNothing(t *testing.T) {
 		t.Errorf("recorded %v", asked)
 	}
 	// By then the store may have forgotten that it was used.
-	_, err := once.Record(context.Background(), at(action.Until), &book{})
+	_, err := unrecorded(t, sent).Record(context.Background(), at(action.Until), &book{})
 	wantCode(t, err, baklava.Expired)
-	must(once.Record(context.Background(), at(action.Until-1), &book{}))(t)
+	must(unrecorded(t, sent).Record(context.Background(), at(action.Until-1), &book{}))(t)
 
 	// The layer ends before the action does.
 	short := plainLayer(1, holder(key(t, "a")), 0)
@@ -364,10 +398,37 @@ func TestARecordThatFailsAllowsNothing(t *testing.T) {
 	action = newAction(g, "pay")
 	action.Until = now + 6_000
 	sent = must(g.WithAction(signed(t, action, key(t, "a"))))(t)
-	once = must(newVerifier(t).Action(sent, at(now), baklava.NewRevoked("acme")))(t).Once
-	_, err = once.Record(context.Background(), at(now+600), &book{})
+	_, err = unrecorded(t, sent).Record(context.Background(), at(now+600), &book{})
 	wantCode(t, err, baklava.Expired)
-	must(once.Record(context.Background(), at(now+599), &book{}))(t)
+	must(unrecorded(t, sent).Record(context.Background(), at(now+599), &book{}))(t)
+}
+
+// In Rust, record takes the value away. Else two books would allow it twice.
+func TestWhatWasCheckedOnceIsRecordedOnce(t *testing.T) {
+	g := first(t, plainLayer(1, holder(key(t, "a")), 0))
+	sent := must(g.WithAction(signed(t, newAction(g, "pay"), key(t, "a"))))(t)
+	once := unrecorded(t, sent)
+	same := *once
+	var done sync.WaitGroup
+	var allowed atomic.Int32
+	for _, u := range []*baklava.Unrecorded[demoTerms, int64]{once, &same, once, &same} {
+		done.Go(func() {
+			if a, err := u.Record(context.Background(), at(now), &book{}); err == nil && a.Ask() == 5 {
+				allowed.Add(1)
+			}
+		})
+	}
+	done.Wait()
+	if allowed.Load() != 1 || once.Ask() != 5 {
+		t.Errorf("allowed %d times", allowed.Load())
+	}
+	// Nor again after a failure: check it again.
+	once = unrecorded(t, sent)
+	_, err := once.Record(context.Background(), at(now+600), &book{})
+	wantCode(t, err, baklava.Expired)
+	if a, err := once.Record(context.Background(), at(now), &book{}); a != nil || err == nil || baklava.CodeOf(err) != "" {
+		t.Errorf("got %v, %v", a, err)
+	}
 }
 
 // greedy takes out what it reads, to see whether anything is left.
@@ -409,6 +470,34 @@ func TestWhatAnotherOrganizationRevokedIsRefused(t *testing.T) {
 	wantCode(t, v.RevokedList(must(list.Bytes())(t), at(now), other), baklava.WrongOrg)
 	if !reflect.DeepEqual(other, baklava.NewRevoked("other")) {
 		t.Error("a refused one changes nothing")
+	}
+}
+
+// It may be a list that could not be read, so it is not taken for an empty one.
+func TestNoWordOnWhatIsRevokedIsAnError(t *testing.T) {
+	v := newVerifier(t)
+	g := first(t, plainLayer(1, holder(key(t, "a")), 0))
+	carried := first(t, carriedLayer(1, key(t, "a"), 0))
+	token := must(must(baklava.NewToken(carried, key(t, "a")))(t).Text())(t)
+	revoke := signed(t, baklava.Revoke{Org: "acme", ID: g.ID()}, key(t, "org"))
+	list := signed(t, baklava.RevokedList{Org: "acme", Seq: 1, From: now}, key(t, "org"))
+	action := must(g.WithAction(signed(t, newAction(g, "pay"), key(t, "a"))))(t)
+	for name, check := range map[string]func(*baklava.Revoked) error{
+		"Grant":       func(r *baklava.Revoked) error { _, err := v.Grant(must(g.Bytes())(t), at(now), r); return err },
+		"Action":      func(r *baklava.Revoked) error { _, err := v.Action(action, at(now), r); return err },
+		"Token":       func(r *baklava.Revoked) error { _, err := v.Token(token, 5, at(now), r); return err },
+		"Revoke":      func(r *baklava.Revoked) error { return v.Revoke(must(g.WithRevoke(revoke))(t), r) },
+		"RevokedList": func(r *baklava.Revoked) error { return v.RevokedList(must(list.Bytes())(t), at(now), r) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := check(baklava.NewRevoked("acme")); err != nil {
+				t.Fatal(err)
+			}
+			// Whoever sent it did nothing wrong, so it has no code.
+			if err := check(nil); err == nil || baklava.CodeOf(err) != "" {
+				t.Errorf("got %v", err)
+			}
+		})
 	}
 }
 
@@ -575,6 +664,15 @@ func TestASignerNobodyMadeIsNotSatisfied(t *testing.T) {
 	wantCode(t, err, baklava.NotEnough)
 }
 
+func TestAGrantNobodyMadeIsRefused(t *testing.T) {
+	none := new(baklava.Grant)
+	wantCode(t, none.CheckSignatures(holder(key(t, "org"))), baklava.Malformed)
+	_, err := baklava.NewToken(none, key(t, "a"))
+	wantCode(t, err, baklava.Malformed)
+	_, err = none.PassOn(plainLayer(1, holder(key(t, "a")), 0))
+	wantCode(t, err, baklava.Malformed)
+}
+
 func TestAFreshKeySignsAndNoncesDiffer(t *testing.T) {
 	message := newTrustMessage(t)
 	for _, alg := range baklava.Algs() {
@@ -640,8 +738,12 @@ func TestThresholdsHoldForEveryChoiceOfMembers(t *testing.T) {
 	check := func(s *baklava.Signer, chosen int, want baklava.Code) {
 		t.Helper()
 		by, err := s.Check(thing.Message(), every[chosen])
-		if baklava.CodeOf(err) != want || err == nil && (want != "" || len(by) != bits.OnesCount(uint(chosen))) {
-			t.Fatalf("%v by %06b: %v, want %q", s, chosen, err, want)
+		signed := bits.OnesCount(uint(chosen))
+		if want != "" {
+			signed = 0 // No keys come with an error.
+		}
+		if baklava.CodeOf(err) != want || (err == nil) != (want == "") || len(by) != signed {
+			t.Fatalf("%v by %06b: %d keys, %v, want %q", s, chosen, len(by), err, want)
 		}
 	}
 	for n := 1; n <= 6; n++ {

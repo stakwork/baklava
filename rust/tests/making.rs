@@ -229,6 +229,35 @@ fn nothing_is_made_that_a_verifier_would_refuse_to_read() {
     );
 }
 
+/// Reading a key is what costs, so whatever is over a limit is refused unread.
+#[test]
+fn a_signer_too_large_is_refused_before_its_keys_are_read() {
+    let ones = |range: std::ops::Range<usize>| -> Vec<_> {
+        let one = |i| key(&format!("member {i}")).public().to_value();
+        range.map(one).collect()
+    };
+    let unknown = || json!({ "alg": "p521", "key": "00" });
+    let group = |of: Vec<Value>| json!({ "need": 1, "of": of });
+    let read = |holder| {
+        let mut grant = first(plain_layer(1, self::holder(&key("a")), 0)).to_value();
+        grant["layers"][0]["holder"] = holder;
+        Grant::read(&grant, Alg::ALL)
+    };
+    let all = || vec![group(ones(0..16)), group(ones(16..32))];
+    read(group(all())).unwrap();
+    assert_eq!(
+        code(read(group([ones(0..15), vec![unknown()]].concat()))),
+        Code::UnknownAlg
+    );
+    // The first of 17 members, and the 33rd key.
+    for of in [
+        [vec![unknown()], ones(0..16)].concat(),
+        [all(), vec![unknown()]].concat(),
+    ] {
+        assert_eq!(code(read(group(of))), Code::Malformed);
+    }
+}
+
 /// Section 8: a carried key is made for its one layer.
 #[test]
 fn a_carried_key_is_not_one_the_grant_names_already() {

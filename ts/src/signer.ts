@@ -43,20 +43,21 @@ export class Signer {
   }
 
   static read(value: Json, algs: readonly Alg[]): Signer {
-    return Signer.#node(value, algs).#checked();
+    return Signer.#node(value, algs, { keys: 0 }).#checked();
   }
 
-  static #node(value: Json, algs: readonly Alg[]): Signer {
-    if (member(value, "need") === undefined) return Signer.single(PublicKey.read(value, algs));
+  /** `met` counts the keys so far. Reading one is what costs, so whatever is over a limit is refused unread. */
+  static #node(value: Json, algs: readonly Alg[], met: { keys: number }): Signer {
+    if (member(value, "need") === undefined) {
+      if (++met.keys > MAX_KEYS) throw new Refusal("malformed", "a signer has at most 32 keys");
+      return Signer.single(PublicKey.read(value, algs));
+    }
     const f = new Fields(value, "group", ["need", "of"]);
-    const need = f.whole("need");
+    const [need, of] = [f.whole("need"), f.list("of")];
+    if (of.length > MAX_MEMBERS) throw new Refusal("malformed", "a group has 1 to 16 members");
     // JSON nests at most 16 deep, so this ends. Two is checked after.
-    return new Signer(
-      HERE,
-      undefined,
-      need,
-      f.list("of").map((one) => Signer.#node(one, algs)),
-    );
+    const members = of.map((one) => Signer.#node(one, algs, met));
+    return new Signer(HERE, undefined, need, members);
   }
 
   #checked(): Signer {
@@ -99,21 +100,20 @@ export class Signer {
   /** Whether `sigs` are all good, all by keys in here, and enough. Gives the keys that signed. */
   check(message: Message, sigs: readonly Sig[]): PublicKey[] {
     const by = checkEach([this], message, sigs);
-    this.checkEnough(sigs);
+    checkEnough(this, sigs);
     return by;
   }
+}
 
-  /** Only whether they are enough. {@link checkEach} comes first. */
-  checkEnough(sigs: readonly Sig[]): void {
-    if (!this.#satisfied(new Set(sigs.map((sig) => sig.by)))) {
-      throw new Refusal("not_enough", "more signatures are needed");
-    }
-  }
-
-  #satisfied(by: ReadonlySet<string>): boolean {
-    if (this.key) return by.has(this.key.hex);
-    return this.of.filter((one) => one.#satisfied(by)).length >= this.need;
-  }
+/**
+ * Only whether they are enough, not whether they are good: {@link checkEach}
+ * comes first. So it is no method, and the package does not export it.
+ */
+export function checkEnough(signer: Signer, sigs: readonly Sig[]): void {
+  const by = new Set(sigs.map((sig) => sig.by));
+  const satisfied = ({ key, need, of }: Signer): boolean =>
+    key ? by.has(key.hex) : of.filter(satisfied).length >= need;
+  if (!satisfied(signer)) throw new Refusal("not_enough", "more signatures are needed");
 }
 
 /**

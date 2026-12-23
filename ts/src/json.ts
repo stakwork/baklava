@@ -25,6 +25,8 @@ export function parse(bytes: Uint8Array): Json {
 }
 
 export function parseUpTo(bytes: Uint8Array, most: number): Json {
+  // It may not have arrived, whatever the type says.
+  if (typeof bytes?.byteLength !== "number") throw new Refusal("malformed", "not bytes");
   if (bytes.byteLength > most) throw new Refusal("malformed", `over ${most} bytes`);
   let text: string;
   try {

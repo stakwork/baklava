@@ -37,7 +37,7 @@ impl Signer {
     }
 
     pub(crate) fn read(value: &Value, algs: &[Alg]) -> Result<Self> {
-        Self::checked(Node::read(value, algs)?)
+        Self::checked(Node::read(value, algs, &mut 0)?)
     }
 
     fn checked(node: Node) -> Result<Self> {
@@ -120,14 +120,24 @@ pub(crate) fn check_each(
 }
 
 impl Node {
-    fn read(value: &Value, algs: &[Alg]) -> Result<Self> {
+    /// `keys` counts those met so far. Reading one is what costs, so whatever
+    /// is over a limit is refused unread.
+    fn read(value: &Value, algs: &[Alg], keys: &mut usize) -> Result<Self> {
         if value.get("need").is_none() {
+            *keys += 1;
+            if *keys > MAX_KEYS {
+                return refuse(Code::Malformed, "a signer has at most 32 keys");
+            }
             return PublicKey::read(value, algs).map(Node::Key);
         }
         let f = Fields::new(value, "group", &["need", "of"])?;
         let need = usize::try_from(f.whole("need")?).unwrap_or(usize::MAX);
+        let of = f.list("of")?;
+        if of.len() > MAX_MEMBERS {
+            return refuse(Code::Malformed, "a group has 1 to 16 members");
+        }
         // JSON nests at most 16 deep, so this ends. Two is checked after.
-        let of = f.list("of")?.iter().map(|m| Node::read(m, algs));
+        let of = of.iter().map(|m| Node::read(m, algs, keys));
         Ok(Node::Group {
             need,
             of: of.collect::<Result<_>>()?,

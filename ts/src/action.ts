@@ -19,9 +19,9 @@ export interface Action {
   readonly body: JsonObject;
 }
 
-export const Action: Content<Action> = {
+export const Action = Object.freeze<Content<Action>>({
   kind: "action",
-  names: ["grant", "at", "type", "id", "from", "until", "body"],
+  names: Object.freeze(["grant", "at", "type", "id", "from", "until", "body"]),
   readContent: (f) =>
     Object.freeze({
       ...f.times(),
@@ -32,4 +32,4 @@ export const Action: Content<Action> = {
       body: f.object("body"),
     }),
   values: ({ grant, at, type, id, from, until, body }) => ({ grant, at, type, id, from, until, body }),
-};
+});

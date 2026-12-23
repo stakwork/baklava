@@ -37,7 +37,10 @@ export class Token {
 
   /** Reads one, and refuses every spelling but one. Its signatures and times are checked by `Verifier.token`. */
   static parse(text: string, algs: readonly Alg[] = ALGS): Token {
-    if (!text.startsWith(PREFIX)) throw new Refusal("malformed", "a token starts with bklv1_");
+    // It may be a header that is not there, or there twice, whatever the type says.
+    if (typeof text !== "string" || !text.startsWith(PREFIX)) {
+      throw new Refusal("malformed", "a token starts with bklv1_");
+    }
     const coded = text.slice(PREFIX.length);
     if (coded.length > Math.ceil(MAX_BYTES / 3) * 4) throw new Refusal("malformed", "over 64 KiB in all");
     const f = new Fields(parse(fromBase64url(coded)), "token", ["grant", "secret"]);

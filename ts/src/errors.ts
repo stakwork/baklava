@@ -1,7 +1,7 @@
 /** Why something was refused: one of the codes of section 10, and a sentence in our own words. */
 
 /** Every code of section 10, and no other. */
-export const CODES = [
+export const CODES = Object.freeze([
   /** Not written the one way there is, or not of the shape the spec gives. */
   "malformed",
   "wrong_version",
@@ -25,7 +25,7 @@ export const CODES = [
   "unknown_term",
   "unknown_type",
   "already_used",
-] as const;
+] as const);
 
 export type Code = (typeof CODES)[number];
 
