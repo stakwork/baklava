@@ -338,6 +338,36 @@ fn what_ended_since_it_was_checked_is_not_recorded() {
     at(until - 1).unwrap();
 }
 
+/// Whichever layer it is, and nothing is written down.
+#[test]
+fn what_is_under_a_layer_that_ended_since_is_not_recorded() {
+    let ends = NOW + 300;
+    for ending in [0, 1] {
+        let mut layers =
+            [("a", 1), ("b", 0)].map(|(k, pass)| plain_layer(1, holder(&key(k)), pass));
+        layers[ending].until = ends;
+        let [one, two] = layers;
+        let mut grant = first(one).pass_on(two).unwrap();
+        grant.add(key("a").sign(grant.message()));
+        let action = action(&grant, "pay");
+        assert!(action.until > ends);
+        let bytes = grant.with_action(&signed(action, &[&key("b")])).unwrap();
+        let mut book = Book::default();
+        let mut at = |now| {
+            let end = verifier().action(&bytes, NOW, &Revoked::new("acme"));
+            let Ok(Checked::Once(this)) = end else {
+                panic!("not used once");
+            };
+            this.record(now, &mut book)
+        };
+        let Err(NotRecorded::Refused(end)) = at(ends) else {
+            panic!("recorded after layer {ending} ended");
+        };
+        assert_eq!(end.code, Code::Expired);
+        at(ends - 1).unwrap();
+    }
+}
+
 /// Else another's revoked layers would pass as good.
 #[test]
 fn what_another_organization_revoked_is_refused() {

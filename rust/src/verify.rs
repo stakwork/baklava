@@ -243,6 +243,9 @@ impl<A: App> Unrecorded<A> {
         // Past it, a record of an earlier use may be gone already.
         let Action { from, until, .. } = self.0.action;
         check_times("the action", from, until, now).map_err(NotRecorded::Refused)?;
+        for layer in self.0.stack.layers() {
+            check_times("a layer", layer.from, layer.until, now).map_err(NotRecorded::Refused)?;
+        }
         let Stack { org, app, .. } = &self.0.stack;
         let this = Use {
             org,
@@ -293,7 +296,8 @@ pub enum Recorded {
 /// Why an action used once may not be done after all.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotRecorded<E> {
-    /// `already_used`, or it has ended since it was checked.
+    /// `already_used`, or it or a layer of its grant has ended since it was
+    /// checked.
     Refused(Refusal),
     /// The record could not be kept, so it is not known whether it is there.
     Failed(E),
