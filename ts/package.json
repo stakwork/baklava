@@ -1,0 +1,41 @@
+{
+  "name": "@stakwork/baklava",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Signed permissions for systems that must not be fooled (SPEC.md)",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/stakwork/baklava.git",
+    "directory": "ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "format": "prettier --check .",
+    "test": "node --test 'test/*.test.ts'"
+  },
+  "dependencies": {
+    "@noble/curves": "2.5.1",
+    "@noble/hashes": "2.5.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2"
+  }
+}
