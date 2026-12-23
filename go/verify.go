@@ -26,8 +26,8 @@ type Rules struct {
 	// ListBytes is the most bytes a revoked list may have.
 	ListBytes int
 	// ListAge is the greatest age, in seconds, of the newest revoked list. Past
-	// it, or with no list yet, everything is refused. 0 asks for no list.
-	ListAge int64
+	// it, or with no list yet, everything is refused. nil asks for no list.
+	ListAge *int64
 }
 
 // Lasts says whether an action type is used once or stands, and the most
@@ -311,8 +311,11 @@ func NewVerifier[T, A any](app App[T, A], trust *Trust, names ...string) (*Verif
 	if !IsName(rules.Name) {
 		return nil, refuse(Malformed, "an app has a name")
 	}
-	if rules.ListAge < 0 {
-		return nil, refuse(Malformed, "a list's age is 0 or more")
+	if most := rules.ListAge; most != nil {
+		if *most < 0 {
+			return nil, refuse(Malformed, "a list's age is 0 or more")
+		}
+		rules.ListAge = new(*most)
 	}
 	if len(names) == 0 || !every(names, IsName) {
 		return nil, refuse(Malformed, "a verifier has a name")
@@ -541,7 +544,7 @@ func (v *Verifier[T, A]) checkForUs(grant *Grant) error {
 // stack is steps 2 and 3 of section 10.
 func (v *Verifier[T, A]) stack(grant *Grant, at time.Time, revoked *Revoked) (*Stack[T], error) {
 	now := at.Unix()
-	if most := v.rules.ListAge; most > 0 && (revoked.Seq == 0 || now-revoked.From > most) {
+	if most := v.rules.ListAge; most != nil && (revoked.Seq == 0 || now-revoked.From > *most) {
 		return nil, refuse(ListTooOld, "no word on what is revoked for too long")
 	}
 	if err := v.checkOrg(revoked.Org); err != nil {

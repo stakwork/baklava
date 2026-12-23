@@ -496,7 +496,7 @@ func TestAVerifierIsSetUpRightOrNotAtAll(t *testing.T) {
 	same := func(*demo) {}
 	wantCode(t, make(same), baklava.Malformed)
 	wantCode(t, make(same, "Node"), baklava.Malformed)
-	wantCode(t, make(func(d *demo) { d.listAge = -1 }, "node-1"), baklava.Malformed)
+	wantCode(t, make(func(d *demo) { d.listAge = new(int64(-1)) }, "node-1"), baklava.Malformed)
 	wantCode(t, make(func(d *demo) { d.types["Pay"] = baklava.Once(1) }, "node-1"), baklava.Malformed)
 	wantCode(t, make(func(d *demo) { d.algs = []baklava.Alg{baklava.P256} }, "node-1"), baklava.UnknownAlg)
 	_, err := baklava.NewVerifier(newDemo(), nil, "node-1")
@@ -509,6 +509,12 @@ func TestAVerifierIsSetUpRightOrNotAtAll(t *testing.T) {
 	g := first(t, plainLayer(1, holder(key(t, "a")), 0))
 	_, err = v.Action(must(g.WithAction(signed(t, newAction(g, "pay"), key(t, "a"))))(t), at(now), baklava.NewRevoked("acme"))
 	wantCode(t, err, baklava.LastsTooLong)
+	// An age of 0 is a real one, and asks for a list.
+	strict := newDemo()
+	strict.listAge = new(int64(0))
+	_, err = must(baklava.NewVerifier(strict, newTrust(t), "node-1"))(t).
+		Grant(must(g.Bytes())(t), at(now), baklava.NewRevoked("acme"))
+	wantCode(t, err, baklava.ListTooOld)
 	// A clock nobody set.
 	_, err = v.Grant(must(g.Bytes())(t), time.Time{}, baklava.NewRevoked("acme"))
 	wantCode(t, err, baklava.NotYet)

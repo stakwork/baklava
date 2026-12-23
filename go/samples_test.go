@@ -219,10 +219,7 @@ func run(t testing.TB, su setup, s sample, sent []byte) (any, error) {
 	if err := json.Unmarshal(g.Trust, &org); err != nil {
 		t.Fatal(err)
 	}
-	app := &demo{algs: g.Algs, server: g.Names[0], list: su.App.ListBytes, types: map[string]baklava.Lasts{}}
-	if g.ListAge != nil {
-		app.listAge = *g.ListAge
-	}
+	app := &demo{algs: g.Algs, server: g.Names[0], list: su.App.ListBytes, listAge: g.ListAge, types: map[string]baklava.Lasts{}}
 	for name, lasts := range su.App.Types {
 		app.types[name] = map[string]func(int64) baklava.Lasts{
 			"once": baklava.Once, "standing": baklava.Standing,

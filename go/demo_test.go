@@ -21,7 +21,7 @@ func at(seconds int64) time.Time { return time.Unix(seconds, 0) }
 
 type demo struct {
 	algs    []baklava.Alg
-	listAge int64
+	listAge *int64
 	// server is this verifier's own name.
 	server string
 	list   int
