@@ -210,6 +210,7 @@ func TestNothingIsMadeThatAVerifierWouldRefuseToRead(t *testing.T) {
 		"a fraction":          term("a", 1.5),
 		"too large":           term("a", uint64(1<<63)),
 		"not UTF-8":           term("a", "\xff"),
+		"no nonce":            func(l *baklava.Layer) { l.Nonce = baklava.Nonce{} },
 	} {
 		t.Run(name, func(t *testing.T) { wantCode(t, build(change), baklava.Malformed) })
 	}
@@ -246,7 +247,16 @@ func TestNothingIsMadeThatAVerifierWouldRefuseToRead(t *testing.T) {
 	wantCode(t, err, baklava.Malformed)
 	long := newAction(g, "pay")
 	long.Body = map[string]any{"note": strings.Repeat("a", baklava.MaxBytes)}
-	_, err = g.WithAction(signed(t, long))
+	_, err = baklava.NewSigned(long)
+	wantCode(t, err, baklava.Malformed)
+	// What can be made can be sent.
+	long.Body = map[string]any{"a": nested(14)}
+	_, err = baklava.NewSigned(long)
+	wantCode(t, err, baklava.Malformed)
+	long.Body = map[string]any{"a": nested(13)}
+	must(g.WithAction(signed(t, long)))(t)
+	long.ID = baklava.Nonce{}
+	_, err = baklava.NewSigned(long)
 	wantCode(t, err, baklava.Malformed)
 }
 
@@ -275,8 +285,8 @@ func TestATokenIsPassedOnAndShowsNoSecret(t *testing.T) {
 	wantCode(t, err, baklava.WrongProof)
 
 	text := must(next.Text())(t)
-	stack := must(newVerifier(t).Token(text, 5, at(now), baklava.NewRevoked("acme")))(t)
-	if len(stack.Layers()) != 2 || token.Grant().ID() != g.ID() {
+	carried := must(newVerifier(t).Token(text, 5, at(now), baklava.NewRevoked("acme")))(t)
+	if len(carried.Stack().Layers()) != 2 || carried.Ask() != 5 || token.Grant().ID() != g.ID() {
 		t.Error("the one passed on has two layers, and the first is as it was")
 	}
 	_, err = newVerifier(t).Token(text, 5, at(now+99_999_999), baklava.NewRevoked("acme"))
@@ -284,7 +294,7 @@ func TestATokenIsPassedOnAndShowsNoSecret(t *testing.T) {
 	secret := key(t, "b")
 	shown := err.Error()
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%x", "%d", "%q"} {
-		shown += fmt.Sprintf(verb+verb+verb+verb, next, *next, secret, *secret)
+		shown += fmt.Sprintf(verb+verb+verb+verb+verb, next, *next, secret, *secret, struct{ k baklava.SecretKey }{*secret})
 	}
 	raw := fmt.Sprint(new(big.Int).SetBytes([]byte(secret.ExposeHex())[:4]).Bytes())
 	if strings.Contains(shown, secret.ExposeHex()[:8]) || strings.Contains(shown, strings.Trim(raw, "[]")) {
@@ -346,6 +356,45 @@ func TestARecordThatFailsAllowsNothing(t *testing.T) {
 	_, err := once.Record(context.Background(), at(action.Until), &book{})
 	wantCode(t, err, baklava.Expired)
 	must(once.Record(context.Background(), at(action.Until-1), &book{}))(t)
+
+	// The layer ends before the action does.
+	short := plainLayer(1, holder(key(t, "a")), 0)
+	short.Until = now + 600
+	g = first(t, short)
+	action = newAction(g, "pay")
+	action.Until = now + 6_000
+	sent = must(g.WithAction(signed(t, action, key(t, "a"))))(t)
+	once = must(newVerifier(t).Action(sent, at(now), baklava.NewRevoked("acme")))(t).Once
+	_, err = once.Record(context.Background(), at(now+600), &book{})
+	wantCode(t, err, baklava.Expired)
+	must(once.Record(context.Background(), at(now+599), &book{}))(t)
+}
+
+// greedy takes out what it reads, to see whether anything is left.
+type greedy struct{ demo }
+
+func (greedy) Ask(a baklava.Action) (int64, error) {
+	sats, _ := baklava.AsWhole(a.Body["sats"])
+	delete(a.Body, "sats")
+	if len(a.Body) > 0 {
+		return 0, errors.New("a field nobody knows")
+	}
+	return sats, nil
+}
+
+func TestWhatIsAllowedIsWhatWasSigned(t *testing.T) {
+	g := first(t, plainLayer(1, holder(key(t, "a")), 0))
+	sent := must(g.WithAction(signed(t, newAction(g, "publish"), key(t, "a"))))(t)
+	trust := newTrust(t)
+	v := must(baklava.NewVerifier(&greedy{*newDemo()}, trust, "node-1"))(t)
+	allowed := must(v.Action(sent, at(now), baklava.NewRevoked("acme")))(t).Standing
+	if allowed.Ask() != 5 || signed(t, allowed.Action()).ID() != allowed.SignedID() {
+		t.Errorf("got %v", allowed.Action())
+	}
+	// Nor can its keys be changed under it.
+	other := must(baklava.FirstTrust("acme", holder(key(t, "x")), holder(key(t, "y"))))(t)
+	*trust, *v.Trust() = *other, *other
+	must(v.Action(sent, at(now), baklava.NewRevoked("acme")))(t)
 }
 
 // Else another's revoked layers would pass as good.

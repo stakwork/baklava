@@ -134,6 +134,9 @@ func (g *Grant) with(layer Layer) (*Grant, error) {
 	if err := layer.Holder.checkGroups(0); err != nil {
 		return nil, err
 	}
+	if layer.Nonce == (Nonce{}) {
+		return nil, refuse(Malformed, "a layer's nonce is random: NewNonce")
+	}
 	v := g.value()
 	top := layer.value()
 	top["sigs"] = []any{}

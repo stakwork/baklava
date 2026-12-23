@@ -3,7 +3,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 
-import { Fields, member, normal, parse, utf8, write } from "./json.ts";
+import { checkNoMore, Fields, member, normal, parse, utf8, write, writeMessage } from "./json.ts";
 import type { Json, JsonObject } from "./json.ts";
 import { ALGS } from "./keys.ts";
 import type { Alg } from "./keys.ts";
@@ -90,7 +90,12 @@ export class Signed<T> {
 
   /** Not signed yet. Refuses what a verifier would refuse to read. */
   static make<T>(what: Content<T>, content: T): Signed<T> {
-    return new Signed(what, readContent(what, normal(contentValue(what, content)), ALGS), []);
+    // A trust record has its id, too.
+    if (what.kind !== "root") checkNoMore(what.kind, content as object, what.names);
+    const value = normal(contentValue(what, content));
+    // Else people would sign what cannot be sent, which nests it one deeper.
+    if (what.kind === "action") writeMessage({ action: value });
+    return new Signed(what, readContent(what, value, ALGS), []);
   }
 
   /**

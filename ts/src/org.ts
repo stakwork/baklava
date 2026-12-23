@@ -161,6 +161,9 @@ function readIds(f: Fields): readonly RevokedLayer[] {
   return Object.freeze(one);
 }
 
+/** Only for a list that was checked, so it is no method, and the package does not export it. */
+export let takeList: (revoked: Revoked, list: RevokedList) => void;
+
 /**
  * What a verifier has heard about revoked layers of one organization, single
  * ones and lists together. Keep it where it survives a restart:
@@ -220,11 +223,13 @@ export class Revoked {
     this.#ids.set(id, Math.max(until, this.#ids.get(id) ?? 0));
   }
 
-  takeList(list: RevokedList): void {
-    if (list.seq < this.#seq) throw new Refusal("list_too_old", "a newer list has been seen");
-    this.#seq = list.seq;
-    this.#from = Math.max(this.#from, list.from);
-    for (const { id, until } of list.ids) this.add(id, until);
+  static {
+    takeList = (revoked, list) => {
+      if (list.seq < revoked.#seq) throw new Refusal("list_too_old", "a newer list has been seen");
+      revoked.#seq = list.seq;
+      revoked.#from = Math.max(revoked.#from, list.from);
+      for (const { id, until } of list.ids) revoked.add(id, until);
+    };
   }
 
   /** Drops what has ended by itself, so that this does not grow for ever. `now` is in seconds. */

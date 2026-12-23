@@ -12,7 +12,7 @@ import { sha512 } from "@noble/hashes/sha2.js";
 import { bytesToHex, concatBytes } from "@noble/hashes/utils.js";
 
 import { printable, Refusal } from "./errors.ts";
-import { Fields, isHex, unhex } from "./json.ts";
+import { checkBytes, Fields, isHex, unhex } from "./json.ts";
 import type { Json, JsonObject } from "./json.ts";
 import type { Message } from "./signed.ts";
 import type { Sig } from "./signer.ts";
@@ -135,7 +135,7 @@ export function lowerS(alg: Alg, sig: Uint8Array): Uint8Array {
 
 /**
  * A private key held in memory. Nothing that prints or serializes objects shows
- * it. JavaScript cannot promise to wipe memory, so it stays there until that is
+ * it, but for a debugger, and so a browser's console. JavaScript cannot promise to wipe memory, so it stays there until that is
  * reused. Where a chip holds the key, use `sigFromOutside` instead.
  */
 export class SecretKey {
@@ -148,6 +148,8 @@ export class SecretKey {
    */
   constructor(alg: Alg, raw: Uint8Array) {
     checkAlg(alg);
+    // Of a text it would make zeros, which are a key.
+    checkBytes("a private key", raw);
     this.#raw = Uint8Array.from(raw);
     const good =
       this.#raw.length === 32 && (alg === "ed25519" || CURVES[alg].utils.isValidSecretKey(this.#raw));

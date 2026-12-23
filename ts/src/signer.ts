@@ -3,7 +3,7 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { Refusal } from "./errors.ts";
-import { Fields, isHex, member, unhex } from "./json.ts";
+import { checkBytes, Fields, isHex, member, unhex } from "./json.ts";
 import type { Json, JsonObject } from "./json.ts";
 import { lowerS, PublicKey } from "./keys.ts";
 import type { Alg } from "./keys.ts";
@@ -11,6 +11,9 @@ import type { Message } from "./signed.ts";
 
 export const MAX_MEMBERS = 16;
 export const MAX_KEYS = 32;
+
+/** Only this module has it: `private` says nothing to JavaScript, and a group that needs nobody is always satisfied. */
+const HERE = Symbol("baklava");
 
 /** A key, or a group of which some number must sign. It always keeps the limits of section 4. */
 export class Signer {
@@ -21,7 +24,8 @@ export class Signer {
   /** A group's members; none for a key by itself. */
   readonly of: readonly Signer[];
 
-  private constructor(key: PublicKey | undefined, need: number, of: readonly Signer[]) {
+  private constructor(from: typeof HERE, key: PublicKey | undefined, need: number, of: readonly Signer[]) {
+    if (from !== HERE) throw new TypeError("make one with Signer.single or Signer.group");
     this.key = key;
     this.need = need;
     this.of = Object.freeze([...of]);
@@ -30,12 +34,12 @@ export class Signer {
 
   /** One key by itself. */
   static single(key: PublicKey): Signer {
-    return new Signer(key, 1, []);
+    return new Signer(HERE, key, 1, []);
   }
 
   /** `need` of these must sign. A member may be a group of keys itself. */
   static group(need: number, of: readonly Signer[]): Signer {
-    return new Signer(undefined, need, of).#checked();
+    return new Signer(HERE, undefined, need, of).#checked();
   }
 
   static read(value: Json, algs: readonly Alg[]): Signer {
@@ -48,6 +52,7 @@ export class Signer {
     const need = f.whole("need");
     // JSON nests at most 16 deep, so this ends. Two is checked after.
     return new Signer(
+      HERE,
       undefined,
       need,
       f.list("of").map((one) => Signer.#node(one, algs)),
@@ -143,6 +148,7 @@ export interface Sig {
  * is replaced by the lower one. One that is not good for `message` is refused.
  */
 export function sigFromOutside(by: PublicKey, message: Message, raw: Uint8Array): Sig {
+  checkBytes("a signature", raw);
   const sig = lowerS(by.alg, raw);
   if (!by.verifies(message.bytes, sig)) throw new Refusal("bad_signature", "the signature is not good");
   return { by: by.hex, sig: bytesToHex(sig) };

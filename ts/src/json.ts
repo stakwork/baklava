@@ -154,6 +154,19 @@ export function checkClock(now: number): void {
   }
 }
 
+/** For what a caller gives, who may not have the types. */
+export function checkBytes(what: string, value: unknown): void {
+  if (!(value instanceof Uint8Array)) throw new TypeError(`${what} is given as a Uint8Array`);
+}
+
+/** Else what a person is shown may hold more than what they sign. */
+export function checkNoMore(at: string, value: object, names: readonly string[]): void {
+  const unknown = Object.keys(value).find((key) => !names.includes(key));
+  if (unknown !== undefined) {
+    throw new Refusal("malformed", `${at} has an unknown field ${printable(unknown)}`);
+  }
+}
+
 /** 16 random bytes in hex: a layer's `nonce`, or an action's `id`. */
 export function newNonce(): string {
   return bytesToHex(randomBytes(16));
@@ -170,10 +183,7 @@ export class Fields {
     }
     this.#object = value as JsonObject;
     this.#at = at;
-    const unknown = Object.keys(value).find((key) => !names.includes(key));
-    if (unknown !== undefined) {
-      throw new Refusal("malformed", `${at} has an unknown field ${printable(unknown)}`);
-    }
+    checkNoMore(at, value, names);
     const missing = names.find((name) => !Object.hasOwn(value, name));
     if (missing !== undefined) throw new Refusal("malformed", `${at} lacks ${missing}`);
   }

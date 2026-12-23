@@ -197,7 +197,11 @@ func lowerS(alg Alg, sig []byte) []byte {
 
 // SecretKey is a private key held in memory. It prints as [key]. Where a chip
 // holds the key, use [SigFromOutside] instead.
-type SecretKey struct {
+type SecretKey struct{ *secret }
+
+// secret is behind a pointer, which fmt does not follow. Inside another struct
+// it cannot ask a SecretKey how to print it.
+type secret struct {
 	// The form section 3 gives: a seed, or a scalar.
 	raw    []byte
 	public *PublicKey
@@ -227,7 +231,7 @@ func NewSecretKey(alg Alg, raw []byte) (*SecretKey, error) {
 	if len(raw) != 32 {
 		return nil, bad
 	}
-	k := &SecretKey{raw: slices.Clone(raw)}
+	k := &SecretKey{&secret{raw: slices.Clone(raw)}}
 	var point []byte
 	switch alg {
 	case Ed25519:

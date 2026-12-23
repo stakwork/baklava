@@ -178,6 +178,24 @@ func (s *Stack[T]) First() OneLayer[T] { return s.layers[0] }
 // Last is the layer whose holder acts.
 func (s *Stack[T]) Last() OneLayer[T] { return s.layers[len(s.layers)-1] }
 
+// Carried is a token that was checked against Ask: whoever sent it may do that,
+// and nothing else. Only this package can fill one: nil, or one made elsewhere,
+// panics when it is asked anything.
+//
+// If the app counts (section 9), it has yet to reserve under each layer.
+type Carried[T, A any] struct{ in *carriedIn[T, A] }
+
+type carriedIn[T, A any] struct {
+	stack *Stack[T]
+	ask   A
+}
+
+// Stack gives every layer it stands on.
+func (c *Carried[T, A]) Stack() *Stack[T] { return c.in.stack }
+
+// Ask is what the endpoint was called for.
+func (c *Carried[T, A]) Ask() A { return c.in.ask }
+
 // Allowed is an action that may be done: its signatures, times and place are
 // good, every layer allows it, and if it is used once, that is recorded. Only
 // this package can fill one: nil, or one made elsewhere, panics when it is
@@ -245,6 +263,11 @@ func (u *Unrecorded[T, A]) Record(ctx context.Context, now time.Time, used Used)
 	if err := checkTimes("the action", action.From, action.Until, now.Unix()); err != nil {
 		return nil, err
 	}
+	for _, l := range u.in.stack.layers {
+		if err := checkTimes("a layer", l.From, l.Until, now.Unix()); err != nil {
+			return nil, err
+		}
+	}
 	recorded, err := used.Record(ctx, Use{
 		Org: u.in.stack.org, App: u.in.stack.app, ID: action.ID, KeepUntil: action.Until + Ahead,
 	})
@@ -295,7 +318,7 @@ const (
 type Verifier[T, A any] struct {
 	app   App[T, A]
 	rules Rules
-	trust *Trust
+	trust Trust
 	names []string
 }
 
@@ -328,15 +351,18 @@ func NewVerifier[T, A any](app App[T, A], trust *Trust, names ...string) (*Verif
 			return nil, refuse(UnknownAlg, "the trust record has a kind of key this app does not take")
 		}
 	}
-	return &Verifier[T, A]{app, rules, trust, slices.Clone(names)}, nil
+	return &Verifier[T, A]{app, rules, *trust, slices.Clone(names)}, nil
 }
 
 func every[E any](all []E, is func(E) bool) bool {
 	return !slices.ContainsFunc(all, func(e E) bool { return !is(e) })
 }
 
-// Trust is the record it goes by.
-func (v *Verifier[T, A]) Trust() *Trust { return v.trust }
+// Trust is the record it goes by: a copy.
+func (v *Verifier[T, A]) Trust() *Trust {
+	trust := v.trust
+	return &trust
+}
 
 // Action checks { "action", "grant" }, for an endpoint that takes actions.
 func (v *Verifier[T, A]) Action(b []byte, now time.Time, revoked *Revoked) (*Checked[T, A], error) {
@@ -386,7 +412,14 @@ func (v *Verifier[T, A]) Action(b []byte, now time.Time, revoked *Revoked) (*Che
 		return nil, err
 	}
 
-	ask, err := v.app.Ask(action)
+	// A copy: an app may well take out what it has read.
+	body, err := normal(action.Body)
+	if err != nil {
+		return nil, err
+	}
+	asked := action
+	asked.Body = body.(map[string]any)
+	ask, err := v.app.Ask(asked)
 	if err != nil {
 		return nil, &AppSaysNo{err}
 	}
@@ -403,9 +436,8 @@ func (v *Verifier[T, A]) Action(b []byte, now time.Time, revoked *Revoked) (*Che
 // Token checks a token against what the endpoint was called for. Only for an
 // endpoint that takes tokens: whoever sees one can use it.
 //
-// What it gives allows ask, and nothing else. If the app counts (section 9), it
-// has yet to reserve under each layer.
-func (v *Verifier[T, A]) Token(text string, ask A, now time.Time, revoked *Revoked) (*Stack[T], error) {
+// What it gives allows ask, and nothing else.
+func (v *Verifier[T, A]) Token(text string, ask A, now time.Time, revoked *Revoked) (*Carried[T, A], error) {
 	// This also checks that its secret is the last holder's.
 	t, err := ParseToken(text, v.rules.Algs)
 	if err != nil {
@@ -418,7 +450,7 @@ func (v *Verifier[T, A]) Token(text string, ask A, now time.Time, revoked *Revok
 	if err := v.judge(stack, ask); err != nil {
 		return nil, err
 	}
-	return stack, nil
+	return &Carried[T, A]{&carriedIn[T, A]{stack, ask}}, nil
 }
 
 // Grant checks a grant by itself, to show what it says or whether it is still

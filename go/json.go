@@ -420,7 +420,10 @@ func (f *fields) list(name string) []any {
 type ID [32]byte
 
 // ParseID reads 64 lowercase hex characters.
-func ParseID(s string) (id ID, err error) { return id, id.UnmarshalText([]byte(s)) }
+func ParseID(s string) (id ID, err error) {
+	err = id.UnmarshalText([]byte(s))
+	return id, err
+}
 
 func (id ID) String() string               { return hex.EncodeToString(id[:]) }
 func (id ID) MarshalText() ([]byte, error) { return []byte(id.String()), nil }
@@ -438,7 +441,10 @@ func NewNonce() (n Nonce) {
 }
 
 // ParseNonce reads 32 lowercase hex characters.
-func ParseNonce(s string) (n Nonce, err error) { return n, n.UnmarshalText([]byte(s)) }
+func ParseNonce(s string) (n Nonce, err error) {
+	err = n.UnmarshalText([]byte(s))
+	return n, err
+}
 
 func (n Nonce) String() string               { return hex.EncodeToString(n[:]) }
 func (n Nonce) MarshalText() ([]byte, error) { return []byte(n.String()), nil }

@@ -11,10 +11,12 @@ import { inspect } from "node:util";
 import {
   Action,
   ALGS,
+  Allowed,
   AppSaysNo,
   asText,
   asTexts,
   asWhole,
+  Carried,
   Grant,
   isName,
   MAX_BYTES,
@@ -29,13 +31,14 @@ import {
   Signed,
   Signer,
   sigFromOutside,
+  Stack,
   Token,
   Trust,
+  Unrecorded,
   Verifier,
   write,
 } from "../src/index.ts";
 import type { App, Code, Content, Layer, OneLayer, Sig, Terms, Use, Used } from "../src/index.ts";
-import { Allowed, Stack, Unrecorded } from "../src/verify.ts";
 import { Book, bytes, Demo, NOW, readJson, refuses, testKey, text } from "./demo.ts";
 import type { DemoTerms } from "./demo.ts";
 
@@ -217,7 +220,12 @@ test("nothing is made that a verifier would refuse to read", () => {
   refuses("malformed", () => Signed.make(Action, { ...newAction(g, "Pay") }));
   refuses("malformed", () => Signed.make(Action, { ...newAction(g, "pay"), until: NOW - 10 }));
   const long = { ...newAction(g, "pay"), body: { note: "a".repeat(MAX_BYTES) } };
-  refuses("malformed", () => g.withAction(signed(Action, long)));
+  refuses("malformed", () => Signed.make(Action, long));
+  // What can be made can be sent.
+  refuses("malformed", () => Signed.make(Action, { ...newAction(g, "pay"), body: nested(14) }));
+  g.withAction(signed(Action, { ...newAction(g, "pay"), body: nested(13) }));
+  refuses("malformed", () => Signed.make(Action, { ...newAction(g, "pay"), note: "x" } as Action));
+  refuses("malformed", () => build({ limits: {} } as Partial<Layer>));
 });
 
 test("what was made does not change with what it was made from", () => {
@@ -250,7 +258,7 @@ test("a token is passed on, and shows no secret", () => {
   refuses("wrong_proof", () => token.passOn(layer(3, holder(key("c")), 0), key("c")));
 
   const sent = next.toText();
-  assert.equal(verifier().token(sent, 5, NOW, none()).layers.length, 2);
+  assert.equal(verifier().token(sent, 5, NOW, none()).stack.layers.length, 2);
   assert.equal(token.grant.id, g.id);
   // One spelling. `atob` takes each of these but the first two.
   const coded = sent.slice("bklv1_".length);
@@ -324,10 +332,21 @@ test("a record that fails allows nothing", async () => {
   await refusesAsync("expired", once.record(action.until, new Book()));
   await assert.rejects(once.record(NaN, new Book()), TypeError);
   await once.record(action.until - 1, new Book());
+
+  // The layer ends before the action does.
+  const long = signed(Action, { ...action, until: NOW + 6_000 }, key("a"));
+  const short = first(layer(1, holder(key("a")), 0, { until: NOW + 600 }));
+  const ends = Signed.make(Action, { ...long.content, grant: short.id });
+  const soon = verifier().action(short.withAction(ends.add(key("a").sign(ends.message))), NOW, none());
+  assert.ok(soon.used === "once");
+  await refusesAsync("expired", soon.unrecorded.record(NOW + 600, new Book()));
+  await soon.unrecorded.record(NOW + 599, new Book());
 });
 
 test("only a verifier makes what allows", () => {
-  for (const made of [Allowed, Stack, Unrecorded] as unknown as (new (...a: unknown[]) => unknown)[]) {
+  for (const made of [Allowed, Carried, Signer, Stack, Unrecorded] as unknown as (new (
+    ...a: unknown[]
+  ) => unknown)[]) {
     assert.throws(() => new made(Symbol("baklava"), {}, []), TypeError);
     assert.throws(() => new made(), TypeError);
   }
@@ -455,6 +474,37 @@ test("nothing but true is a yes", () => {
     const app = new Demo();
     app.judge = () => said as true;
     assert.throws(() => new Verifier(app, trust, ["node-1"]).token(sent, 0, NOW, none()), AppSaysNo);
+  }
+});
+
+// Plain JavaScript has no types to say so.
+test("an app that is async, or says nothing, is stopped", async () => {
+  const token = Token.make(first(carried(1, key("a"), 0, { terms: { sats: 5 } })), key("a")).toText();
+  const g = first(layer(1, holder(key("a")), 0, { terms: { sats: 5 } }));
+  const sent = g.withAction(signed(Action, { ...newAction(g, "pay"), body: { sats: 6 } }, key("a")));
+  const check = (change: object) => () =>
+    new Verifier(Object.assign(new Demo(), change), trust, ["node-1"]).action(sent, NOW, none());
+  assert.throws(check({}), AppSaysNo);
+  const { terms, ask } = Demo.prototype;
+  assert.throws(check({ terms: async (t: Terms) => terms(t) }), TypeError);
+  assert.throws(check({ ask: async (a: Action) => ask(a) }), TypeError);
+  assert.throws(check({ ask: () => undefined }), TypeError);
+  const reader = { terms: (t: Terms) => ({ sats: t.take("sats", async (v) => v) }) };
+  assert.throws(check(reader), TypeError);
+  for (const asked of [undefined, Promise.resolve(6)]) {
+    assert.throws(() => verifier().token(token, asked as unknown as number, NOW, none()), TypeError);
+  }
+  // A reader that throws, and an app that catches it.
+  const swallows = (t: Terms) => {
+    try {
+      t.take("sats", () => assert.fail("a fault"));
+    } catch {}
+    return {};
+  };
+  refuses("unknown_term", check({ terms: swallows }));
+  assert.throws(() => new Verifier(new Demo(), trust, "node" as unknown as string[]), Refusal);
+  for (const raw of ["a".repeat(32), Array.from({ length: 32 }, () => 1), new ArrayBuffer(32)]) {
+    assert.throws(() => new SecretKey("ed25519", raw as unknown as Uint8Array), TypeError);
   }
 });
 

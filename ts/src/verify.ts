@@ -6,7 +6,7 @@ import { carried, Grant, MADE_FOR_ONE } from "./grant.ts";
 import { checkClock, Fields, isName, parse, parseUpTo } from "./json.ts";
 import type { Json, JsonObject } from "./json.ts";
 import type { Alg, PublicKey } from "./keys.ts";
-import { Revoke, RevokedList, Trust } from "./org.ts";
+import { Revoke, RevokedList, takeList, Trust } from "./org.ts";
 import type { Revoked } from "./org.ts";
 import { Signed } from "./signed.ts";
 import type { Signer } from "./signer.ts";
@@ -94,11 +94,12 @@ export class Terms {
     this.#known.add(name);
     const value = this.#all[name];
     if (value === undefined) return undefined;
-    const term = read(value);
-    if (term === undefined) {
-      this.#wrong ??= new Refusal("unknown_term", `${name} is not written as it must be`);
-      throw this.#wrong;
-    }
+    // Set first: `read` may throw, and the app may catch that.
+    const before = this.#wrong;
+    this.#wrong ??= new Refusal("unknown_term", `${name} is not written as it must be`);
+    const term = notAsync("what reads a term", read(value));
+    if (term === undefined) throw this.#wrong;
+    this.#wrong = before;
     return term;
   }
 
@@ -108,6 +109,20 @@ export class Terms {
     const unknown = Object.keys(this.#all).find((name) => !this.#known.has(name));
     if (unknown !== undefined) throw new Refusal("unknown_term", `no such term: ${printable(unknown)}`);
   }
+}
+
+/** A promise has no limits in it to compare with, so all would be allowed. */
+function notAsync<V>(what: string, value: V): V {
+  if (typeof (value as { then?: unknown } | null | undefined)?.then === "function") {
+    throw new TypeError(`${what} must not be async`);
+  }
+  return value;
+}
+
+/** Nor has what is left out. */
+function asked<A>(ask: A): A {
+  if (ask === undefined) throw new TypeError("it must be said what is asked for");
+  return notAsync("what is asked for", ask);
 }
 
 /** Reads text. */
@@ -172,10 +187,29 @@ export class Stack<T> {
   }
 }
 
+/**
+ * A token that was checked against `ask`: whoever sent it may do that, and
+ * nothing else. Only a `Verifier` makes one.
+ *
+ * If the app counts (section 9), it has yet to reserve under each layer.
+ */
+export class Carried<T, A> {
+  readonly stack: Stack<T>;
+  /** What the endpoint was called for. */
+  readonly ask: A;
+
+  constructor(from: typeof HERE, stack: Stack<T>, ask: A) {
+    onlyHere(from);
+    this.stack = stack;
+    this.ask = ask;
+    Object.freeze(this);
+  }
+}
+
 interface Passed<T, A> {
   readonly stack: Stack<T>;
   readonly action: Action;
-  /** The body, as the app read it. */
+  /** The body, as the app read it. The app's own object: do not change it while it is recorded. */
   readonly ask: A;
   /**
    * The id of what was signed: the same content always has the same one. Not
@@ -266,6 +300,7 @@ export class Unrecorded<T, A> {
     // Past it, a record of an earlier use may be gone already.
     checkClock(now);
     checkTimes("the action", action, now);
+    for (const layer of stack.layers) checkTimes("a layer", layer, now);
     const recorded = await used.record({
       org: stack.org,
       app: stack.app,
@@ -319,7 +354,8 @@ export class Verifier<T, A> {
     this.app = app;
     this.trust = trust;
     this.#rules = readRules(app.rules);
-    this.#names = Array.from(names);
+    // A text is a list of its letters, too.
+    this.#names = Array.isArray(names) ? Array.from(names) : [];
     if (this.#names.length === 0 || !this.#names.every(isName)) {
       throw new Refusal("malformed", "a verifier has a name");
     }
@@ -357,7 +393,7 @@ export class Verifier<T, A> {
     }
     const signedBy = Object.freeze(last.holder.check(signed.message, signed.sigs));
 
-    const ask = this.app.ask(action);
+    const ask = asked(this.app.ask(action));
     this.#judge(stack, ask);
     const passed = Object.freeze({ stack, action, ask, signedId: signed.id, signedBy });
     return lasts.once
@@ -369,15 +405,15 @@ export class Verifier<T, A> {
    * Checks a token against what the endpoint was called for. Only for an
    * endpoint that takes tokens: whoever sees one can use it.
    *
-   * What it gives allows `ask`, and nothing else. If the app counts (section
-   * 9), it has yet to reserve under each layer.
+   * What it gives allows `ask`, and nothing else.
    */
-  token(text: string, ask: A, now: number, revoked: Revoked): Stack<T> {
+  token(text: string, ask: A, now: number, revoked: Revoked): Carried<T, A> {
+    asked(ask);
     // This also checks that its secret is the last holder's.
     const { grant } = Token.parse(text, this.#rules.algs);
     const stack = this.#stack(grant, now, revoked);
     this.#judge(stack, ask);
-    return stack;
+    return new Carried(HERE, stack, ask);
   }
 
   /**
@@ -430,7 +466,7 @@ export class Verifier<T, A> {
     this.#checkOrg(list.content.org);
     if (list.content.from > now + AHEAD) throw new Refusal("not_yet", "the list is dated in the future");
     this.trust.grants.check(list.message, list.sigs);
-    revoked.takeList(list.content);
+    takeList(revoked, list.content);
   }
 
   /**
@@ -471,7 +507,7 @@ export class Verifier<T, A> {
       checkTimes("a layer", layer, now);
       if (revoked.has(id)) throw new Refusal("revoked", `layer ${id} was taken back`);
       const taken = new Terms(layer.terms);
-      const terms = this.app.terms(taken);
+      const terms = notAsync("`terms`", this.app.terms(taken));
       taken.checkAllTaken();
       const { holder, from, until } = layer;
       return Object.freeze({ id, holder, from, until, terms });

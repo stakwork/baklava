@@ -100,6 +100,15 @@ func NewSigned[T Content[T]](content T) (*Signed[T], error) {
 	if content, err = readContent[T](v, Algs()); err != nil {
 		return nil, err
 	}
+	if action, is := any(content).(Action); is {
+		if action.ID == (Nonce{}) {
+			return nil, refuse(Malformed, "an action's id is random: NewNonce")
+		}
+		// Else people would sign what cannot be sent, which nests it one deeper.
+		if _, err := writeMessage(map[string]any{"action": v}); err != nil {
+			return nil, err
+		}
+	}
 	return newSigned(content, nil)
 }
 
@@ -124,7 +133,8 @@ func readSigned[T Content[T]](v any, algs []Alg) (*Signed[T], error) {
 }
 
 // ReadSigned reads one out of a message that was parsed. Its signatures are
-// checked by a [Verifier], or by [Signer.Check].
+// checked by a [Verifier], or by [Signer.Check]. Until then nothing in it is to
+// be believed: a [Trust] to go by comes from [Verifier.Change].
 func ReadSigned[T Content[T]](v any, algs []Alg) (*Signed[T], error) {
 	v, err := normal(v)
 	if err != nil {

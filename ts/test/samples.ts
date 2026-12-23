@@ -148,7 +148,7 @@ async function gives(setup: Setup, s: Sample, sent: Uint8Array): Promise<unknown
     case "grant":
       return stackValue(v.grant(sent, now, revoked));
     case "token":
-      return stackValue(v.token(text(sent), given.asks, now, revoked));
+      return stackValue(v.token(text(sent), given.asks, now, revoked).stack);
     case "action": {
       const book = new Book(given.used);
       const checked = v.action(sent, now, revoked);

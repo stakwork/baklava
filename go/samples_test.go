@@ -255,11 +255,11 @@ func run(t testing.TB, su setup, s sample, sent []byte) (any, error) {
 		}
 		return stackValue(stack), nil
 	case "token":
-		stack, err := v.Token(string(sent), *g.Asks, when, revoked)
+		carried, err := v.Token(string(sent), *g.Asks, when, revoked)
 		if err != nil {
 			return nil, err
 		}
-		return stackValue(stack), nil
+		return stackValue(carried.Stack()), nil
 	case "action":
 		used := &book{seen: map[baklava.Use]bool{}}
 		for _, u := range *g.Used {

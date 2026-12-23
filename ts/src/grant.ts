@@ -2,7 +2,7 @@
 
 import type { Action } from "./action.ts";
 import { printable, Refusal } from "./errors.ts";
-import { Fields, normal, parse, writeMessage } from "./json.ts";
+import { checkNoMore, Fields, normal, parse, writeMessage } from "./json.ts";
 import type { JsonObject } from "./json.ts";
 import { ALGS } from "./keys.ts";
 import type { Alg, PublicKey } from "./keys.ts";
@@ -16,7 +16,7 @@ export const MAX_LAYERS = 16;
 const MAX_PASS = 15;
 /** Every verifier a token meets sees its key. */
 export const MADE_FOR_ONE = "a carried key is made for its one layer";
-const NAMES = ["nonce", "from", "until", "holder", "proof", "pass", "terms", "sigs"];
+const LAYER = ["nonce", "from", "until", "holder", "proof", "pass", "terms"];
 
 /**
  * How a layer's holder shows it is them: by signing each action (section 7), or
@@ -119,6 +119,7 @@ export class Grant {
    * to read, by itself or in a message, which nests it one deeper.
    */
   #with(layer: Layer): Grant {
+    checkNoMore("layer", layer, LAYER);
     const layers = [...this.#layerValues(), { ...layerValue(layer), sigs: [] }];
     const value = { v: 1, org: this.org, app: this.app, layers };
     writeMessage({ grant: value });
@@ -141,7 +142,7 @@ export class Grant {
     }
     const steps: Step[] = [];
     for (const one of layers) {
-      const f = new Fields(one, "layer", NAMES);
+      const f = new Fields(one, "layer", [...LAYER, "sigs"]);
       const layer = readLayer(f, algs);
       steps.push(follow(org, app, steps, layer, readSigs(f.get("sigs"))));
     }

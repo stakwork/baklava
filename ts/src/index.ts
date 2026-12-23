@@ -35,17 +35,5 @@ export type { Content, Kind, Message } from "./signed.ts";
 export { MAX_KEYS, MAX_MEMBERS, sigFromOutside, Signer } from "./signer.ts";
 export type { Sig } from "./signer.ts";
 export { PREFIX, Token } from "./token.ts";
-export { AHEAD, asText, asTexts, asWhole, Verifier } from "./verify.ts";
-export type {
-  Allowed,
-  App,
-  Checked,
-  Lasts,
-  OneLayer,
-  Rules,
-  Stack,
-  Terms,
-  Unrecorded,
-  Use,
-  Used,
-} from "./verify.ts";
+export { AHEAD, Allowed, asText, asTexts, asWhole, Carried, Stack, Unrecorded, Verifier } from "./verify.ts";
+export type { App, Checked, Lasts, OneLayer, Rules, Terms, Use, Used } from "./verify.ts";
