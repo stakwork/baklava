@@ -19,8 +19,9 @@ on in layers, where each layer can only take away.
 - **No rule language.** The app defines its own limits and does its own counting.
   A limit nobody understands is refused, never skipped.
 
-**Status: draft.** The format can still change, and nothing here is reviewed. Do
-not guard anything real with it.
+**Status: version 1, draft.** The format can still change: what is open is in
+[section 15 of the spec](SPEC.md#15-decided-and-still-open). Nobody outside the
+project has reviewed it yet.
 
 - [SPEC.md](SPEC.md) is the definition.
 - [samples/](samples/README.md) are what every implementation must agree on: good
